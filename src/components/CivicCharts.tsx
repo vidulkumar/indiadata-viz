@@ -36,15 +36,21 @@ export function BenchmarkChart({
 
   const metrics = chosenKeys.map((key) => {
     const cfg = METRIC_CONFIGS[key];
-    const getVal = (r: Region) =>
-      key === 'population_density'
-        ? Number(r.population_density || r.density || 0)
-        : Number(r[key] ?? 0);
+    const getVal = (r: Region): number | null => {
+      const raw = key === 'population_density'
+        ? (r.population_density ?? r.density)
+        : r[key];
+      if (raw === null || raw === undefined) return null;
+      const value = Number(raw);
+      return Number.isFinite(value) ? value : null;
+    };
 
     const val = getVal(region);
-    const mean =
-      safePeers.reduce((s, r) => s + getVal(r), 0) / Math.max(1, safePeers.length);
-    const peerMax = Math.max(...safePeers.map(getVal), cfg.benchmarkMax || 100, 1);
+    const peerValues = safePeers.map(getVal).filter((value): value is number => value !== null);
+    const mean = peerValues.length
+      ? peerValues.reduce((sum, value) => sum + value, 0) / peerValues.length
+      : null;
+    const peerMax = Math.max(...peerValues, cfg.benchmarkMax || 100, 1);
 
     return {
       key,
@@ -60,33 +66,41 @@ export function BenchmarkChart({
     return (
       <div className="space-y-2.5 pt-1">
         {metrics.map((m) => {
+          if (m.val === null || m.mean === null) {
+            return (
+              <div key={m.key} className="flex items-center justify-between gap-3 border-b pb-2 text-[11px]" style={{ borderColor: 'var(--glass-border)' }}>
+                <span className="font-medium" style={{ color: 'var(--ink-2)' }}>{m.label}</span>
+                <span style={{ color: 'var(--ink-3)' }}>Data unavailable</span>
+              </div>
+            );
+          }
           const rPct = Math.min(100, Math.max(8, Math.round((m.val / m.max) * 100)));
           const mPct = Math.min(100, Math.max(8, Math.round((m.mean / m.max) * 100)));
           return (
             <div key={m.key} className="space-y-1">
               <div className="flex justify-between text-[11px] tabular-nums">
-                <span className="text-slate-300 font-medium">{m.label}</span>
+                <span className="font-medium" style={{ color: 'var(--ink-2)' }}>{m.label}</span>
                 <span>
-                  <strong className="text-emerald-400">
+                    <strong style={{ color: 'var(--accent)' }}>
                     {m.val.toLocaleString('en-IN', { maximumFractionDigits: 1 })}{' '}
                     {m.unit}
                   </strong>{' '}
-                  <span className="text-slate-500">
+                  <span style={{ color: 'var(--ink-3)' }}>
                     vs avg {m.mean.toLocaleString('en-IN', { maximumFractionDigits: 1 })}
                   </span>
                 </span>
               </div>
               <div className="space-y-1">
-                <div className="h-1.5 bg-slate-900 rounded-full overflow-hidden">
+                <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--glass-bg-soft)' }}>
                   <div
-                    className="h-full bg-emerald-400 rounded-full transition-all"
-                    style={{ width: `${rPct}%` }}
+                    className="h-full rounded-full transition-all"
+                    style={{ width: `${rPct}%`, background: 'var(--accent)' }}
                   />
                 </div>
-                <div className="h-1 bg-slate-900 rounded-full overflow-hidden">
+                <div className="h-1 rounded-full overflow-hidden" style={{ background: 'var(--glass-bg-soft)' }}>
                   <div
-                    className="h-full bg-slate-500 rounded-full transition-all"
-                    style={{ width: `${mPct}%` }}
+                    className="h-full rounded-full transition-all"
+                    style={{ width: `${mPct}%`, background: 'var(--glass-border-strong)' }}
                   />
                 </div>
               </div>
@@ -98,10 +112,18 @@ export function BenchmarkChart({
   }
 
   // Multi-Axis SVG Radar Chart
+  const chartMetrics = metrics.filter((m) => m.val !== null && m.mean !== null);
+  if (chartMetrics.length < 3) {
+    return (
+      <p className="py-5 text-center text-xs" style={{ color: 'var(--ink-3)' }}>
+        Not enough comparable metrics are available to draw this chart.
+      </p>
+    );
+  }
   const cx = 115;
   const cy = 95;
   const radius = 62;
-  const count = metrics.length;
+  const count = chartMetrics.length;
 
   const getPoint = (idx: number, norm: number) => {
     const angle = (Math.PI * 2 * idx) / count - Math.PI / 2;
@@ -109,11 +131,11 @@ export function BenchmarkChart({
     return [cx + r * Math.cos(angle), cy + r * Math.sin(angle)];
   };
 
-  const regionPoly = metrics
-    .map((m, i) => getPoint(i, m.val / m.max).join(','))
+  const regionPoly = chartMetrics
+    .map((m, i) => getPoint(i, (m.val as number) / m.max).join(','))
     .join(' ');
-  const meanPoly = metrics
-    .map((m, i) => getPoint(i, m.mean / m.max).join(','))
+  const meanPoly = chartMetrics
+    .map((m, i) => getPoint(i, (m.mean as number) / m.max).join(','))
     .join(' ');
 
   return (
@@ -122,14 +144,14 @@ export function BenchmarkChart({
         {[0.33, 0.66, 1].map((step) => (
           <polygon
             key={step}
-            points={metrics.map((_, i) => getPoint(i, step).join(',')).join(' ')}
+            points={chartMetrics.map((_, i) => getPoint(i, step).join(',')).join(' ')}
             fill="none"
-            stroke="#334155"
+            stroke="var(--glass-border-strong)"
             strokeWidth="0.8"
             strokeDasharray={step < 1 ? '2 2' : undefined}
           />
         ))}
-        {metrics.map((m, i) => {
+        {chartMetrics.map((m, i) => {
           const [x, y] = getPoint(i, 1);
           const [lx, ly] = getPoint(i, 1.25);
           return (
@@ -139,7 +161,7 @@ export function BenchmarkChart({
                 y1={cy}
                 x2={x}
                 y2={y}
-                stroke="#334155"
+                stroke="var(--glass-border-strong)"
                 strokeWidth="0.8"
               />
               <text
@@ -147,7 +169,8 @@ export function BenchmarkChart({
                 y={ly}
                 textAnchor="middle"
                 dominantBaseline="middle"
-                className="fill-slate-400 text-[8.5px] font-medium"
+                className="text-[8.5px] font-medium"
+                fill="var(--ink-3)"
               >
                 {m.label}
               </text>
@@ -168,13 +191,13 @@ export function BenchmarkChart({
           strokeWidth="2"
         />
       </svg>
-      <div className="flex items-center gap-4 text-[10px] text-slate-400 -mt-1">
+      <div className="flex items-center gap-4 text-[10px] -mt-1" style={{ color: 'var(--ink-3)' }}>
         <span className="flex items-center gap-1">
-          <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" />
+          <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ background: 'var(--accent)' }} />
           {region.name}
         </span>
         <span className="flex items-center gap-1">
-          <span className="w-2.5 h-0.5 bg-slate-400 inline-block" />
+          <span className="w-2.5 h-0.5 inline-block" style={{ background: 'var(--glass-border-strong)' }} />
           Tier Average ({safePeers.length})
         </span>
       </div>

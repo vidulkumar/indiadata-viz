@@ -1,44 +1,45 @@
 @import "tailwindcss";
 
-/* IndiaData.viz — Architectural Squarish Liquid Glass tokens */
+/* IndiaData.viz — cartographic workspace tokens */
 :root, .theme-dark {
-  --radius-chip: 3px;
-  --radius-control: 4px;
-  --radius-panel: 7px;
-  --radius-sheet: 9px;
-  --glass-bg: rgba(13, 20, 32, 0.78);
-  --glass-bg-strong: rgba(10, 16, 27, 0.92);
-  --glass-bg-soft: rgba(20, 30, 46, 0.62);
-  --glass-border: rgba(255, 255, 255, 0.14);
-  --glass-border-strong: rgba(255, 255, 255, 0.22);
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  --glass-shadow: 0 12px 32px rgba(2, 6, 17, 0.38), 0 2px 8px rgba(2, 6, 17, 0.28);
-  --glass-blur: blur(17px) saturate(160%);
-  --ink: #eef3f8;
-  --ink-2: #aebccb;
-  --ink-3: #7f90a3;
-  --accent: #1fe3c6;
-  --accent-ink: #04241f;
-  --accent-dim: rgba(31, 227, 198, 0.16);
+  --radius-chip: 4px;
+  --radius-control: 6px;
+  --radius-panel: 9px;
+  --radius-sheet: 12px;
+  --glass-bg: rgba(15, 23, 32, 0.97);
+  --glass-bg-strong: rgba(12, 19, 27, 0.99);
+  --glass-bg-soft: rgba(31, 42, 54, 0.96);
+  --glass-border: rgba(255, 255, 255, 0.15);
+  --glass-border-strong: rgba(255, 255, 255, 0.25);
+  --glass-highlight: none;
+  --glass-shadow: 0 8px 24px rgba(2, 6, 17, 0.22), 0 1px 3px rgba(2, 6, 17, 0.16);
+  --glass-blur: blur(4px);
+  --ink: #f1f5f9;
+  --ink-2: #c0cad5;
+  --ink-3: #96a3b2;
+  --accent: #52c6aa;
+  --accent-ink: #09251e;
+  --accent-dim: rgba(82, 198, 170, 0.15);
   --danger: #ff6b5e;
   --hud-gap: 12px;
   --hud-top: 12px;
   --font-ui: "Inter", ui-sans-system, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 .theme-light {
-  --glass-bg: rgba(250, 252, 253, 0.82);
-  --glass-bg-strong: rgba(252, 253, 254, 0.94);
-  --glass-bg-soft: rgba(255, 255, 255, 0.66);
-  --glass-border: rgba(15, 35, 52, 0.14);
-  --glass-border-strong: rgba(15, 35, 52, 0.24);
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.75);
-  --glass-shadow: 0 12px 32px rgba(30, 50, 70, 0.16), 0 2px 8px rgba(30, 50, 70, 0.10);
-  --ink: #12212f;
-  --ink-2: #43566a;
-  --ink-3: #6d8093;
-  --accent: #0b8f7d;
+  --glass-bg: #ffffff;
+  --glass-bg-strong: #ffffff;
+  --glass-bg-soft: #f4f7f8;
+  --glass-border: #d7e0e5;
+  --glass-border-strong: #aebdc6;
+  --glass-highlight: none;
+  --glass-shadow: 0 8px 24px rgba(27, 46, 58, 0.12), 0 1px 3px rgba(27, 46, 58, 0.08);
+  --glass-blur: none;
+  --ink: #14232d;
+  --ink-2: #455964;
+  --ink-3: #617580;
+  --accent: #087c68;
   --accent-ink: #ffffff;
-  --accent-dim: rgba(11, 143, 125, 0.13);
+  --accent-dim: rgba(8, 124, 104, 0.10);
 }
 
 html, body, #root { height: 100%; }
@@ -61,7 +62,7 @@ body { font-family: var(--font-ui); font-variant-numeric: tabular-nums; overscro
   backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-panel);
-  box-shadow: var(--glass-highlight), var(--glass-shadow);
+  box-shadow: var(--glass-shadow);
   color: var(--ink);
 }
 .hud-glass-strong { background: var(--glass-bg-strong); }
@@ -78,7 +79,7 @@ body { font-family: var(--font-ui); font-variant-numeric: tabular-nums; overscro
 
 /* Controls */
 .hud-btn {
-  min-height: 36px; border-radius: var(--radius-control); border: 1px solid var(--glass-border);
+  min-height: 38px; border-radius: var(--radius-control); border: 1px solid var(--glass-border);
   background: var(--glass-bg-soft); color: var(--ink); display: inline-flex; align-items: center; justify-content: center;
   gap: 6px; padding: 0 10px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
 }
@@ -127,7 +128,7 @@ input[type="range"] { accent-color: var(--accent); }
 .maplibregl-ctrl-group {
   border-radius: var(--radius-control) !important; overflow: hidden;
   background: var(--glass-bg) !important; border: 1px solid var(--glass-border) !important;
-  box-shadow: var(--glass-highlight), var(--glass-shadow) !important;
+  box-shadow: var(--glass-shadow) !important;
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
 }
 .maplibregl-ctrl-group button { width: 34px !important; height: 34px !important; background: transparent !important; }

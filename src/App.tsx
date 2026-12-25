@@ -160,7 +160,7 @@ export function App() {
   }, []);
 
   // Theme & Map state
-  const [isDarkMode, setIsDarkMode] = useState<boolean>(true);
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(false);
   const [boundaryLevel, setBoundaryLevel] = useState<BoundaryLevel>('district');
   const [focusHub, setFocusHub] = useState<FocusHubKey>('current');
   const [detectedDistrictCode, setDetectedDistrictCode] = useState<string>('dl-nct');
@@ -733,7 +733,7 @@ export function App() {
         return 'LIVE · fetched when shown';
       })(),
       unit: layer.unit || '',
-      publisher: layer.publisher || 'Verified Contributor',
+      publisher: layer.publisher || 'Community-contributed',
       sourceUrl: layer.sourceUrl || '',
       description: layer.description,
       checked: Boolean(layer.visible),
@@ -1756,7 +1756,7 @@ export function App() {
               <div className="flex items-center gap-1.5">
                 <Layers className="w-4 h-4 text-teal-500" />
                 <span className="text-xs font-bold tracking-tight">
-                  Verified Layer Catalog (18+)
+                  Data layers
                 </span>
               </div>
               <span
@@ -1766,7 +1766,7 @@ export function App() {
                     : 'bg-teal-50 text-teal-700 border border-teal-200'
                 }`}
               >
-                {totalCheckedCount} Active
+                {totalCheckedCount} on map
               </span>
             </div>
 
@@ -1831,7 +1831,7 @@ export function App() {
             {unifiedCatalogItems.length === 0 ? (
               <div className="hud-chip p-4 text-center text-xs leading-relaxed">
                 <div className="font-bold" style={{ color: 'var(--ink)' }}>No datasets match “{layerSearchQuery}”</div>
-                <p className="mt-1" style={{ color: 'var(--ink-2)' }}>A dataset is a themed layer — for example air quality or groundwater — that colours the map areas. Try a shorter word, or clear the sector filter above to see every verified dataset again.</p>
+                <p className="mt-1" style={{ color: 'var(--ink-2)' }}>A layer is a dataset shown on the map, such as air quality or groundwater. Try a shorter search or clear the category filter to see more layers.</p>
                 <button className="hud-btn hud-btn-accent mt-3 w-full" onClick={() => { setLayerSearchQuery(''); setLayerCategoryFilter('all'); }}>Show all datasets</button>
               </div>
             ) : (
@@ -1873,8 +1873,8 @@ export function App() {
                           }`}
                         >
                           {item.checked
-                            ? '✓ Selected Layers (Pinned on Top)'
-                            : 'Available Verified Layers (A – Z)'}
+                            ? 'Active on map'
+                            : 'Data catalog'}
                         </span>
                       </div>
                     )}
@@ -2187,7 +2187,7 @@ export function App() {
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] uppercase tracking-wider font-bold text-teal-500">
+                  <span className="text-[10px] uppercase tracking-wider font-bold text-teal-700">
                     {hoveredFeature.region.level} • {hoveredFeature.region.state}
                   </span>
                   <span
