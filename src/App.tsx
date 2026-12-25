@@ -46,6 +46,16 @@ import {
   Check,
   X,
   Sparkles,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ChevronUp,
+  ChevronDown,
+  Compass,
+  Plus,
+  Minus,
+  CircleAlert,
+  RefreshCw,
+  Database,
 } from 'lucide-react';
 
 declare global {
@@ -223,6 +233,13 @@ export function App() {
 
   const [chartMode, setChartMode] = useState<'radar' | 'bar'>('radar');
 
+  // HUD / responsive sheet state
+  const [isLayerDrawerOpen, setIsLayerDrawerOpen] = useState<boolean>(true);
+  const [isInspectorOpen, setIsInspectorOpen] = useState<boolean>(true);
+  const [statsTrayOpen, setStatsTrayOpen] = useState<boolean>(false);
+  const [mobileSheetSnap, setMobileSheetSnap] = useState<'peek' | 'half' | 'full'>('peek');
+  const [mobileTab, setMobileTab] = useState<'layers' | 'inspect' | 'stats'>('layers');
+
   // Boundaries & Data state
   const [regionsByTier, setRegionsByTier] = useState<Record<BoundaryLevel, Region[]>>({
     district: [],
@@ -231,6 +248,18 @@ export function App() {
     ward: [],
   });
   const [, setLoadingTier] = useState<boolean>(true);
+  const [boundaryStatus, setBoundaryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [boundaryError, setBoundaryError] = useState<string | null>(null);
+  const [boundaryReloadKey, setBoundaryReloadKey] = useState<number>(0);
+
+  // Mobile sheet drag state
+  const sheetRef = useRef<HTMLElement | null>(null);
+  const sheetDragRef = useRef<{
+    startY: number;
+    startHeight: number;
+    moved: boolean;
+    pointerId: number;
+  } | null>(null);
 
   // Verified CPCB stations loaded from Database + optional live sync from data.gov.in
   const [aqiStations, setAqiStations] = useState<AqiStation[]>([]);
@@ -254,25 +283,45 @@ export function App() {
   const customPointMarkersRef = useRef<any[]>([]);
   const allRegionsRef = useRef<Region[]>([]);
 
+  // Reveal the inspector on desktop and open the Inspect tab on mobile/tablet.
+  const openInspector = useCallback(() => {
+    setIsInspectorOpen(true);
+    setMobileTab('inspect');
+    setMobileSheetSnap((snap) => (snap === 'peek' ? 'half' : snap));
+  }, []);
+
   // ─── 1. Load Verified GIS Boundaries & Spatial Layers via Database APIs ──────
   const fetchTierBoundaries = useCallback(
     async (tier: BoundaryLevel): Promise<Region[]> => {
-      try {
-        const endpoint = isLocalhost
-          ? `/api/local/boundaries?level=${tier}`
-          : `/api/boundaries?level=${tier}`;
-        const apiRes = await fetch(endpoint);
-        if (apiRes.ok) {
-          const fc = await apiRes.json();
-          if (Array.isArray(fc.features) && fc.features.length > 0) {
-            return fc.features.map((f: any) => ({
-              ...f.properties,
-              geojson: f.geometry,
-            }));
-          }
+      const endpoint = isLocalhost
+        ? `/api/local/boundaries?level=${tier}`
+        : `/api/boundaries?level=${tier}`;
+      const apiRes = await fetch(endpoint, { headers: { Accept: 'application/json' } });
+      const contentType = apiRes.headers.get('content-type') || '';
+      if (!apiRes.ok) {
+        let detail = `HTTP ${apiRes.status}`;
+        try {
+          const body = await apiRes.json();
+          if (body && typeof body.error === 'string') detail = body.error;
+        } catch {
+          // non-JSON error response
         }
-      } catch (err) {
-        console.error(`Failed to load ${tier} boundaries from DB API:`, err);
+        throw new Error(`Boundary API (${tier}): ${detail}`);
+      }
+      if (!contentType.includes('json')) {
+        throw new Error(
+          `Boundary API (${tier}) returned ${contentType || 'non-JSON content'} — the spatial database is unreachable.`
+        );
+      }
+      const fc = await apiRes.json();
+      if (fc && typeof fc.error === 'string') {
+        throw new Error(fc.error);
+      }
+      if (Array.isArray(fc.features) && fc.features.length > 0) {
+        return fc.features.map((f: any) => ({
+          ...f.properties,
+          geojson: f.geometry,
+        }));
       }
       return [];
     },
@@ -315,33 +364,46 @@ export function App() {
     let cancelled = false;
     (async () => {
       setLoadingTier(true);
-      const districts = await fetchTierBoundaries('district');
-      if (cancelled) return;
-      setRegionsByTier((prev) => ({ ...prev, district: districts }));
-      if (districts.length > 0) {
-        const defaultDist =
-          districts.find((d) => d.code === 'dl-nct') || districts[0];
-        setSelectedRegion(defaultDist);
-      }
-      setLoadingTier(false);
+      setBoundaryStatus('loading');
+      setBoundaryError(null);
+      try {
+        const districts = await fetchTierBoundaries('district');
+        if (cancelled) return;
+        setRegionsByTier((prev) => ({ ...prev, district: districts }));
+        if (districts.length > 0) {
+          const defaultDist =
+            districts.find((d) => d.code === 'dl-nct') || districts[0];
+          setSelectedRegion(defaultDist);
+        }
+        setLoadingTier(false);
 
-      const [pcs, acs, wards] = await Promise.all([
-        fetchTierBoundaries('constituency'),
-        fetchTierBoundaries('assembly'),
-        fetchTierBoundaries('ward'),
-      ]);
-      if (cancelled) return;
-      setRegionsByTier({
-        district: districts,
-        constituency: pcs,
-        assembly: acs,
-        ward: wards,
-      });
+        const [pcs, acs, wards] = await Promise.all([
+          fetchTierBoundaries('constituency'),
+          fetchTierBoundaries('assembly'),
+          fetchTierBoundaries('ward'),
+        ]);
+        if (cancelled) return;
+        setRegionsByTier({
+          district: districts,
+          constituency: pcs,
+          assembly: acs,
+          ward: wards,
+        });
+        setBoundaryStatus('ready');
+      } catch (err) {
+        if (cancelled) return;
+        console.error('Failed to load boundary tiers from DB API:', err);
+        setBoundaryError(
+          err instanceof Error ? err.message : 'Could not load verified boundary data.'
+        );
+        setBoundaryStatus('error');
+        setLoadingTier(false);
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [fetchTierBoundaries]);
+  }, [fetchTierBoundaries, boundaryReloadKey]);
 
   // Load user-uploaded layers
   useEffect(() => {
@@ -1212,7 +1274,7 @@ export function App() {
       attributionControl: false,
     });
 
-    map.addControl(new window.maplibregl.NavigationControl(), 'bottom-right');
+    // No NavigationControl: the custom glass zoom/north/locate cluster replaces it (avoids duplicate controls).
     mapRef.current = map;
 
     map.on('load', () => {
@@ -1250,6 +1312,7 @@ export function App() {
         setSelectedStation(null);
         setSelectedOverlayPoint(null);
         setSelectedTransitLine({ line: ln, layer: ov });
+        openInspector();
       }
     });
 
@@ -1262,6 +1325,7 @@ export function App() {
         setSelectedOverlayPoint(null);
         setSelectedTransitLine(null);
         setSelectedRegion(found);
+        openInspector();
         if (found.center) {
           map.flyTo({ center: found.center, duration: 650 });
         }
@@ -1353,6 +1417,7 @@ export function App() {
         setSelectedOverlayPoint(null);
         setSelectedTransitLine(null);
         setSelectedStation(st);
+        openInspector();
         map.flyTo({ center: [st.lon, st.lat], zoom: Math.max(map.getZoom(), 11.2) });
       });
 
@@ -1408,6 +1473,7 @@ export function App() {
           setSelectedStation(null);
           setSelectedTransitLine(null);
           setSelectedOverlayPoint({ point: pt, layer: ov });
+          openInspector();
           map.flyTo({ center: [pt.lon, pt.lat], zoom: Math.max(map.getZoom(), 11.4) });
         });
 
@@ -1575,202 +1641,116 @@ export function App() {
     activeOverlayIds.length +
     customLayers.filter((l) => l.visible).length;
 
+  const sheetSnapOrder = ['peek', 'half', 'full'] as const;
+  const cycleSheetSnap = (dir: 1 | -1) => {
+    setMobileSheetSnap((snap) => {
+      const idx = sheetSnapOrder.indexOf(snap);
+      return sheetSnapOrder[Math.min(2, Math.max(0, idx + dir))];
+    });
+  };
+  const onSheetPointerDown = (e: React.PointerEvent) => {
+    sheetDragRef.current = { startY: e.clientY, startHeight: sheetRef.current?.offsetHeight || 0, moved: false, pointerId: e.pointerId };
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+  const onSheetPointerUp = (e: React.PointerEvent) => {
+    const drag = sheetDragRef.current;
+    sheetDragRef.current = null;
+    if (!drag) return;
+    const dy = drag.startY - e.clientY;
+    if (dy > 36) cycleSheetSnap(1);
+    else if (dy < -36) cycleSheetSnap(-1);
+    else if (!drag.moved) cycleSheetSnap(1);
+  };
+  const sheetSnapClass =
+    mobileSheetSnap === 'peek'
+      ? 'max-lg:h-[178px]'
+      : mobileSheetSnap === 'half'
+        ? 'max-lg:h-[54dvh]'
+        : 'max-lg:h-[86dvh]';
+  const zoomBy = (delta: number) => {
+    const map = mapRef.current;
+    if (map) map.zoomTo(map.getZoom() + delta, { duration: 250 });
+  };
+  const resetNorth = () => {
+    const map = mapRef.current;
+    if (map) map.easeTo({ bearing: 0, pitch: 0, duration: 350 });
+  };
+
   return (
     <div
-      className={`h-screen w-screen overflow-hidden flex flex-col select-none transition-colors ${
-        isDarkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
-      }`}
+      className={`relative h-[100dvh] w-full overflow-hidden select-none ${isDarkMode ? 'theme-dark bg-slate-950 text-slate-100' : 'theme-light bg-slate-100 text-slate-900'}`}
     >
-      {/* ─── TOP HEADER BAR (No Tech Stack Mentions) ───────────────────────── */}
-      <header
-        className={`h-14 shrink-0 border-b px-4 flex items-center justify-between z-20 ${
-          isDarkMode
-            ? 'bg-slate-900/95 border-slate-800'
-            : 'bg-white/95 border-slate-200 shadow-xs'
-        }`}
-      >
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-xl bg-teal-500/20 border border-teal-500/40 flex items-center justify-center">
-            <MapIcon className="w-4 h-4 text-teal-500" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-sm tracking-tight">IndiaData.viz</span>
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-500 font-semibold border border-teal-500/30">
-                Verified Civic GIS
-              </span>
-            </div>
-            <p
-              className={`text-[10px] hidden sm:block ${
-                isDarkMode ? 'text-slate-400' : 'text-slate-500'
-              }`}
-            >
-              ISFR 2023 • CPCB CAAQMS • CGWB Groundwater • NFHS-5 • UDISE+ • NCRB • DMRC
-            </p>
-          </div>
-        </div>
-
-        {/* Administrative Boundary Tier Switcher */}
-        <div
-          className={`flex items-center gap-1 p-1 rounded-xl border ${
-            isDarkMode
-              ? 'bg-slate-950/80 border-slate-800'
-              : 'bg-slate-100 border-slate-200'
-          }`}
-        >
-          {(
-            [
-              { id: 'district', label: 'Districts (7)' },
-              { id: 'constituency', label: 'Lok Sabha (14)' },
-              { id: 'assembly', label: 'Assemblies (107)' },
-              { id: 'ward', label: 'Municipal Wards (612)' },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              onClick={() => {
-                setBoundaryLevel(t.id);
-                const firstInTier = regionsByTier[t.id]?.[0];
-                if (firstInTier) setSelectedRegion(firstInTier);
-              }}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                boundaryLevel === t.id
-                  ? 'bg-teal-500 text-slate-950 shadow-xs'
-                  : isDarkMode
-                    ? 'text-slate-400 hover:text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Right Actions: Compare + Dedicated Upload Page + Theme Toggle */}
+      {/* ─── FLOATING COMMAND HUD: brand, tier, search, actions ─────────────── */}
+      <header className="hud-glass hud-glass-strong absolute left-2 right-2 top-2 z-40 px-2.5 py-2 sm:left-3 sm:right-3 sm:top-3">
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => setIsCompareOpen(true)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
-              isDarkMode
-                ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
-            }`}
-          >
-            <ArrowLeftRight className="w-3.5 h-3.5 text-sky-500" />
-            <span className="hidden sm:inline">Compare</span>
-          </button>
-
-          <button
-            onClick={() => navigateTo('upload')}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-teal-500 hover:bg-teal-400 text-slate-950 shadow-md shadow-teal-500/20 cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Upload Data</span>
-          </button>
-
-          <button
-            onClick={() => setIsDarkMode((d) => !d)}
-            className={`p-2 rounded-xl border cursor-pointer transition-colors ${
-              isDarkMode
-                ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
-            }`}
-            title="Toggle Dark / Light Basemap"
-          >
-            {isDarkMode ? (
-              <Sun className="w-4 h-4 text-amber-400" />
-            ) : (
-              <Moon className="w-4 h-4 text-slate-700" />
-            )}
-          </button>
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="hud-chip flex h-8 w-8 shrink-0 items-center justify-center" style={{ color: 'var(--accent)' }}>
+              <MapIcon className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 leading-tight">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-[13px] font-bold tracking-tight">IndiaData.viz</span>
+                <span className="hud-chip hidden px-1.5 py-0.5 text-[9px] font-bold sm:inline" style={{ color: 'var(--accent)' }}>VERIFIED GIS</span>
+              </div>
+              <p className="hidden truncate text-[9px] lg:block" style={{ color: 'var(--ink-3)' }}>ISFR 2023 · CPCB · CGWB · NFHS-5 · UDISE+ · NCRB · DMRC</p>
+            </div>
+          </div>
+          <div className="hud-seg seg-desktop mx-auto max-w-full overflow-x-auto hud-scroll" role="tablist" aria-label="Boundary level">
+            {([{ id: 'district', label: 'Districts 7' }, { id: 'constituency', label: 'Lok Sabha 14' }, { id: 'assembly', label: 'Assemblies 107' }, { id: 'ward', label: 'Wards 612' }] as const).map((t) => (
+              <button key={t.id} data-active={boundaryLevel === t.id} aria-pressed={boundaryLevel === t.id} onClick={() => { setBoundaryLevel(t.id); const first = regionsByTier[t.id]?.[0]; if (first) setSelectedRegion(first); }}>{t.label}</button>
+            ))}
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            <button className="hud-btn max-lg:hidden" data-active={isLayerDrawerOpen} aria-label="Toggle layers drawer" onClick={() => setIsLayerDrawerOpen((v) => !v)}>{isLayerDrawerOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}<span className="hidden xl:inline">Layers</span></button>
+            <button className="hud-btn max-lg:hidden" data-active={statsTrayOpen} aria-label="Toggle data table" onClick={() => setStatsTrayOpen((v) => !v)}><BarChart3 className="h-4 w-4" /><span className="hidden xl:inline">Table</span></button>
+            <button className="hud-btn" aria-label="Compare regions" onClick={() => setIsCompareOpen(true)}><ArrowLeftRight className="h-4 w-4" /><span className="hidden sm:inline">Compare</span></button>
+            <button className="hud-btn hud-btn-accent" aria-label="Upload data" onClick={() => navigateTo('upload')}><Upload className="h-4 w-4" /><span className="hidden sm:inline">Upload</span></button>
+            <button className="hud-btn px-2" aria-label="Toggle dark or light basemap" onClick={() => setIsDarkMode((d) => !d)}>{isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
+          </div>
+        </div>
+        <div className="mt-2 flex gap-2 max-lg:flex-col max-lg:items-stretch lg:items-center">
+          <div className="hud-seg seg-mobile overflow-x-auto hud-scroll" aria-label="Boundary level">
+            {([{ id: 'district', label: 'Districts' }, { id: 'constituency', label: 'Lok Sabha' }, { id: 'assembly', label: 'Assemblies' }, { id: 'ward', label: 'Wards' }] as const).map((t) => (
+              <button key={t.id} data-active={boundaryLevel === t.id} onClick={() => { setBoundaryLevel(t.id); const first = regionsByTier[t.id]?.[0]; if (first) setSelectedRegion(first); }}>{t.label}</button>
+            ))}
+          </div>
+          <div className="relative min-w-0 flex-1">
+            <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2" style={{ color: 'var(--ink-3)' }} />
+            <input aria-label="Search regions or representatives" type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder={`Search ${boundaryLevel}, MP or MLA…`} className="hud-input h-9 w-full pl-8 pr-8 text-[12px]" />
+            {searchQuery && <button aria-label="Clear search" onClick={() => setSearchQuery('')} className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center" style={{ color: 'var(--ink-3)' }}><X className="h-3.5 w-3.5" /></button>}
+          </div>
+          <span className="hud-numeric hidden shrink-0 text-[11px] sm:inline" style={{ color: 'var(--ink-2)' }}><strong>{searchedRegions.length}</strong> areas · <strong>{totalCheckedCount}</strong> layers on</span>
+        </div>
+        <div className="mt-2 flex items-center gap-1 overflow-x-auto pb-0.5 hud-scroll" aria-label="Focus district">
+          <span className="flex shrink-0 items-center gap-1 text-[10px] font-semibold" style={{ color: 'var(--ink-3)' }}><LocateFixed className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} /> Focus</span>
+          {FOCUS_NCR_HUBS.map((hub) => {
+            const label = hub.key === 'current' ? `${detectedDistrictName} (${gpsStatus === 'gps' ? 'GPS' : 'Default'})` : hub.label;
+            return <button key={hub.key} data-active={focusHub === hub.key} onClick={() => handleSelectFocusHub(hub.key)} className="hud-btn shrink-0 px-2 text-[11px]" style={focusHub === hub.key ? { background: 'var(--accent-dim)', color: 'var(--accent)', borderColor: 'var(--accent)' } : undefined}>{label}</button>;
+          })}
+        </div>
+        {/* Mobile active-dataset pill */}
+        <div className="mt-1.5 flex items-center gap-2 text-[10px] lg:hidden" style={{ color: 'var(--ink-2)' }}>
+          <span className="hud-chip truncate px-1.5 py-1 font-semibold" style={{ color: 'var(--accent)' }}>{activeCustomChoropleth ? activeCustomChoropleth.name : activeMetricCfg.shortLabel}</span>
+          <span className="hud-numeric shrink-0">{boundaryLevel} · {searchedRegions.length} areas</span>
         </div>
       </header>
 
-      {/* ─── FOCUS DISTRICT HUB BAR + REGION SEARCH ────────────────────────── */}
-      <div
-        className={`h-11 shrink-0 border-b px-4 flex items-center justify-between gap-3 overflow-x-auto z-10 ${
-          isDarkMode ? 'bg-slate-900/75 border-slate-800' : 'bg-slate-100/90 border-slate-200'
-        }`}
-      >
-        <div className="flex items-center gap-1.5">
-          <span
-            className={`text-[11px] font-semibold flex items-center gap-1 mr-1 ${
-              isDarkMode ? 'text-slate-400' : 'text-slate-600'
-            }`}
-          >
-            <LocateFixed className="w-3.5 h-3.5 text-teal-500" />
-            Focus District:
-          </span>
-          {FOCUS_NCR_HUBS.map((hub) => {
-            const isCurrent = hub.key === 'current';
-            const label = isCurrent
-              ? `📍 ${detectedDistrictName} (${gpsStatus === 'gps' ? 'GPS' : 'Default'})`
-              : hub.label;
-            return (
-              <button
-                key={hub.key}
-                onClick={() => handleSelectFocusHub(hub.key)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                  focusHub === hub.key
-                    ? 'bg-teal-500/20 text-teal-500 border border-teal-500/40'
-                    : isDarkMode
-                      ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Region / MP / MLA Filter Input */}
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="relative w-52">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={`Filter ${boundaryLevel} or MP/MLA…`}
-              className={`w-full pl-8 pr-6 py-1 rounded-lg text-[11px] border ${
-                isDarkMode
-                  ? 'bg-slate-950 border-slate-800 text-slate-100 placeholder:text-slate-500'
-                  : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400'
-              }`}
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            )}
-          </div>
-          <span
-            className={`text-[11px] hidden xl:inline ${
-              isDarkMode ? 'text-slate-400' : 'text-slate-600'
-            }`}
-          >
-            <strong>{searchedRegions.length}</strong> areas
-          </span>
-        </div>
-      </div>
-
-      {/* ─── MAIN WORKSPACE: LEFT LAYER CATALOG + MAP + RIGHT INSIGHTS ─────── */}
-      <div className="flex-1 flex overflow-hidden relative">
+      {/* ─── MAIN WORKSPACE: full-bleed map + floating panels ───────────────── */}
+      <div className="absolute inset-0 overflow-hidden">
         {/* ─── LEFT PANEL: GENERIC SEARCHABLE MULTI-SECTOR LAYER CATALOG ───── */}
         <aside
-          className={`w-86 shrink-0 border-r flex flex-col overflow-hidden z-10 ${
-            isDarkMode ? 'bg-slate-900/95 border-slate-800' : 'bg-white border-slate-200'
-          }`}
+          ref={sheetRef}
+          aria-label="Layer catalog"
+          className={`hud-glass hud-rise absolute z-30 flex flex-col overflow-hidden transition-[transform,opacity] duration-200 max-lg:inset-x-2 max-lg:bottom-[74px] lg:bottom-3 lg:left-3 lg:top-[158px] lg:w-[348px] ${sheetSnapClass} ${mobileTab === 'layers' ? '' : 'max-lg:hidden'} ${isLayerDrawerOpen ? '' : 'lg:pointer-events-none lg:-translate-x-[112%] lg:opacity-0'}`}
+          style={{ borderRadius: 'var(--radius-panel)' }}
         >
+          <div className="sheet-handle flex shrink-0 items-center justify-center pt-2 lg:hidden" onPointerDown={onSheetPointerDown} onPointerUp={onSheetPointerUp} role="button" aria-label="Drag to resize panel" tabIndex={0} onKeyDown={(e) => { if (e.key === 'ArrowUp') cycleSheetSnap(1); if (e.key === 'ArrowDown') cycleSheetSnap(-1); }}>
+            <span className="h-1 w-10 rounded-sm" style={{ background: 'var(--glass-border-strong)' }} />
+          </div>
           {/* Left Panel Sticky Header: Title + Search + Category Filter Pills */}
           <div
-            className={`p-3.5 border-b space-y-3 shrink-0 ${
-              isDarkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-slate-50/70'
-            }`}
+            className={`space-y-3 p-3.5 shrink-0 ${isDarkMode ? '' : ''}`}
+            style={{ borderBottom: '1px solid var(--glass-border)' }}
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
@@ -1847,16 +1827,12 @@ export function App() {
           </div>
 
           {/* Scrollable Layer List: Checked on Top, then Available A–Z */}
-          <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+          <div className="hud-scroll flex-1 overflow-y-auto p-3 space-y-2.5">
             {unifiedCatalogItems.length === 0 ? (
-              <div
-                className={`p-6 text-center rounded-xl border text-xs ${
-                  isDarkMode
-                    ? 'bg-slate-950/60 border-slate-800 text-slate-400'
-                    : 'bg-slate-50 border-slate-200 text-slate-500'
-                }`}
-              >
-                No layers match “{layerSearchQuery}”.
+              <div className="hud-chip p-4 text-center text-xs leading-relaxed">
+                <div className="font-bold" style={{ color: 'var(--ink)' }}>No datasets match “{layerSearchQuery}”</div>
+                <p className="mt-1" style={{ color: 'var(--ink-2)' }}>A dataset is a themed layer — for example air quality or groundwater — that colours the map areas. Try a shorter word, or clear the sector filter above to see every verified dataset again.</p>
+                <button className="hud-btn hud-btn-accent mt-3 w-full" onClick={() => { setLayerSearchQuery(''); setLayerCategoryFilter('all'); }}>Show all datasets</button>
               </div>
             ) : (
               unifiedCatalogItems.map((item, idx) => {
@@ -2153,18 +2129,38 @@ export function App() {
         </aside>
 
         {/* ─── CENTER INTERACTIVE MAPLIBRE CANVAS ─────────────────────────── */}
-        <main className="flex-1 relative overflow-hidden">
-          <div ref={mapContainerRef} className="w-full h-full" />
+        <main className="absolute inset-0 overflow-hidden">
+          <div ref={mapContainerRef} className="absolute inset-0 h-full w-full" aria-label="Interactive map of Delhi NCR civic data" role="application" />
+
+          {/* Custom map controls: zoom, reset north, my district */}
+          <div className="hud-glass absolute right-2 top-[238px] z-20 flex flex-col overflow-hidden sm:right-3 lg:top-[158px]" role="group" aria-label="Map controls">
+            <button className="hud-btn border-0 px-2" style={{ borderRadius: 0 }} aria-label="Zoom in" onClick={() => zoomBy(1)}><Plus className="h-4 w-4" /></button>
+            <button className="hud-btn border-0 px-2" style={{ borderRadius: 0, borderTop: '1px solid var(--glass-border)' }} aria-label="Zoom out" onClick={() => zoomBy(-1)}><Minus className="h-4 w-4" /></button>
+            <button className="hud-btn border-0 px-2" style={{ borderRadius: 0, borderTop: '1px solid var(--glass-border)' }} aria-label="Reset north" onClick={resetNorth}><Compass className="h-4 w-4" /></button>
+            <button className="hud-btn border-0 px-2" style={{ borderRadius: 0, borderTop: '1px solid var(--glass-border)' }} aria-label="Go to my district" onClick={() => handleSelectFocusHub('current')}><LocateFixed className="h-4 w-4" /></button>
+          </div>
+
+          {/* Boundary loading / error / ready status */}
+          {boundaryStatus === 'loading' && (
+            <div className="hud-glass absolute left-1/2 top-[168px] z-20 w-[min(92vw,380px)] -translate-x-1/2 p-3 lg:top-[158px]" role="status" aria-live="polite">
+              <div className="flex items-center gap-2 text-[11px] font-semibold"><Database className="h-4 w-4" style={{ color: 'var(--accent)' }} /> Loading verified boundaries…</div>
+              <div className="mt-2 space-y-1.5"><div className="hud-skeleton h-3 w-full" /><div className="hud-skeleton h-3 w-2/3" /></div>
+              <p className="mt-2 text-[10px]" style={{ color: 'var(--ink-3)' }}>Fetching the 740 official GIS polygons. The map fills in as soon as they arrive.</p>
+            </div>
+          )}
+          {boundaryStatus === 'error' && (
+            <div className="hud-glass absolute left-1/2 top-[168px] z-20 w-[min(92vw,400px)] -translate-x-1/2 p-3 lg:top-[158px]" role="alert">
+              <div className="flex items-start gap-2">
+                <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--danger)' }} />
+                <div className="min-w-0"><div className="text-[12px] font-bold">Boundaries could not be loaded</div><p className="mt-1 break-words text-[11px]" style={{ color: 'var(--ink-2)' }}>{boundaryError || 'The spatial database is unreachable.'}</p></div>
+              </div>
+              <button className="hud-btn hud-btn-accent mt-2 w-full" onClick={() => setBoundaryReloadKey((k) => k + 1)}><RefreshCw className="h-3.5 w-3.5" /> Retry loading boundaries</button>
+            </div>
+          )}
 
           {/* Ward Rural / Industrial Gap Notice Banner */}
           {boundaryLevel === 'ward' && (
-            <div
-              className={`absolute top-3 left-3 right-3 md:right-auto md:max-w-md z-10 p-2.5 rounded-xl border backdrop-blur-md text-[11px] flex items-start gap-2 shadow-lg ${
-                isDarkMode
-                  ? 'bg-slate-900/90 border-slate-700 text-slate-300'
-                  : 'bg-white/95 border-slate-300 text-slate-700'
-              }`}
-            >
+            <div className="hud-glass absolute left-2 right-2 top-[216px] z-10 flex items-start gap-2 p-2.5 text-[11px] sm:left-3 sm:right-auto sm:max-w-md lg:left-[364px] lg:top-[158px]">
               <Info className="w-4 h-4 text-teal-500 shrink-0 mt-0.5" />
               <span>
                 Showing <strong>612 digitized Urban Local Body (ULB) wards</strong> across MCD, NDMC, Delhi Cantt, MCF, MCG, GMC &amp; Sonipat MC with parent district outlines. Unfilled gaps between cities represent rural Gram Panchayats or Industrial Authorities.
@@ -2181,8 +2177,8 @@ export function App() {
                   : 'bg-white/95 border-teal-600/40 text-slate-900'
               }`}
               style={{
-                left: Math.min(hoveredFeature.x + 16, window.innerWidth - 700),
-                top: Math.max(12, hoveredFeature.y - 20),
+                left: Math.max(8, Math.min(hoveredFeature.x + 16, window.innerWidth - 336)),
+                top: Math.max(168, hoveredFeature.y - 20),
               }}
             >
               <div
@@ -2386,14 +2382,8 @@ export function App() {
             </div>
           )}
 
-          {/* Legend Card */}
-          <div
-            className={`absolute bottom-4 left-4 z-10 p-3 rounded-2xl border shadow-xl text-xs space-y-2 min-w-[245px] backdrop-blur-md ${
-              isDarkMode
-                ? 'bg-slate-900/95 border-slate-800 text-slate-100'
-                : 'bg-white/95 border-slate-200 text-slate-900'
-            }`}
-          >
+          {/* Legend Card — offset past the drawer tray on desktop, hidden under the sheet on mobile */}
+          <div className={`hud-glass absolute z-10 hidden w-[260px] space-y-2 p-3 text-xs lg:bottom-3 lg:block ${isLayerDrawerOpen ? 'lg:left-[364px]' : 'lg:left-3'} ${statsTrayOpen ? 'lg:bottom-[240px]' : ''}`}>
             <div className="flex items-center justify-between gap-3">
               <span className="font-bold">
                 {activeCustomChoropleth
@@ -2442,14 +2432,51 @@ export function App() {
               </span>
             </div>
           </div>
+
+          {/* Bottom stats tray: filtered regions as a table (desktop tray / mobile Stats tab) */}
+          <div className={`hud-glass absolute z-20 overflow-hidden max-lg:inset-x-2 max-lg:bottom-[74px] lg:bottom-3 ${isLayerDrawerOpen ? 'lg:left-[364px]' : 'lg:left-3'} ${isInspectorOpen ? 'lg:right-[392px]' : 'lg:right-3'} ${sheetSnapClass} ${mobileTab === 'stats' ? 'max-lg:block' : 'max-lg:hidden'} ${statsTrayOpen ? 'lg:block' : 'lg:hidden'}`} role="region" aria-label="Region data table">
+            <div className="flex items-center justify-between gap-2 px-3 pt-2.5">
+              <span className="text-[11px] font-bold">{boundaryLevel} — {searchedRegions.length} areas · {activeMetricCfg.shortLabel} ({activeMetricCfg.unit})</span>
+              <button className="hud-btn px-2 max-lg:hidden" aria-label="Close data table" onClick={() => setStatsTrayOpen(false)}><ChevronDown className="h-4 w-4" /></button>
+            </div>
+            <p className="px-3 pt-0.5 text-[10px]" style={{ color: 'var(--ink-3)' }}>Tap a row to inspect it on the map. Values use the dataset that is currently colouring the map.</p>
+            <div className="hud-scroll mt-2 max-h-[180px] overflow-auto px-2 pb-2 lg:max-h-[190px]">
+              {searchedRegions.length === 0 ? (
+                <div className="p-4 text-center text-[11px]" style={{ color: 'var(--ink-2)' }}>No areas match “{searchQuery}”. Clear the search or pick a different focus district — every polygon at this level will reappear here.</div>
+              ) : (
+                <table className="w-full min-w-[520px] border-collapse text-[11px]">
+                  <thead><tr style={{ color: 'var(--ink-3)' }}><th className="px-2 py-1.5 text-left font-semibold">Area</th><th className="px-2 py-1.5 text-left font-semibold">State / Parent</th><th className="px-2 py-1.5 text-right font-semibold">{activeMetricCfg.shortLabel}</th><th className="px-2 py-1.5 text-right font-semibold">Area km²</th></tr></thead>
+                  <tbody>
+                    {searchedRegions.slice(0, 120).map((r) => (
+                      <tr key={r.code} onClick={() => { setSelectedRegion(r); setSelectedStation(null); setSelectedOverlayPoint(null); setSelectedTransitLine(null); openInspector(); const map = mapRef.current; if (map && r.center) map.flyTo({ center: r.center, duration: 600 }); }} className="cursor-pointer" style={{ borderTop: '1px solid var(--glass-border)', background: selectedRegion?.code === r.code ? 'var(--accent-dim)' : undefined }}>
+                        <td className="max-w-[220px] truncate px-2 py-1.5 font-semibold">{r.name}</td>
+                        <td className="max-w-[180px] truncate px-2 py-1.5" style={{ color: 'var(--ink-2)' }}>{r.state}{r.parent_region ? ` · ${r.parent_region}` : ''}</td>
+                        <td className="hud-numeric px-2 py-1.5 text-right font-bold" style={{ color: 'var(--accent)' }}>{(() => { const v = getRegionChoroplethValue(r); return Number.isFinite(v) ? `${v} ${activeCustomChoropleth ? (activeCustomChoropleth.unit || '') : activeMetricCfg.unit}` : '—'; })()}</td>
+                        <td className="hud-numeric px-2 py-1.5 text-right" style={{ color: 'var(--ink-2)' }}>{r.area_sq_km ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
         </main>
 
         {/* ─── RIGHT SIDE PANEL: VERIFIED DATA & CLICKABLE SOURCE LINKS ───── */}
         <aside
-          className={`w-96 shrink-0 border-l flex flex-col overflow-y-auto z-10 ${
-            isDarkMode ? 'bg-slate-900/95 border-slate-800' : 'bg-white border-slate-200'
-          }`}
+          aria-label="Inspector"
+          className={`hud-glass hud-rise hud-scroll absolute z-30 flex flex-col overflow-y-auto transition-[transform,opacity] duration-200 max-lg:inset-x-2 max-lg:bottom-[74px] lg:bottom-3 lg:right-3 lg:top-[158px] lg:w-[372px] ${sheetSnapClass} ${mobileTab === 'inspect' ? '' : 'max-lg:hidden'} ${isInspectorOpen ? '' : 'lg:pointer-events-none lg:translate-x-[112%] lg:opacity-0'}`}
         >
+          <div className="sheet-handle flex shrink-0 items-center justify-center pt-2 lg:hidden" onPointerDown={onSheetPointerDown} onPointerUp={onSheetPointerUp} role="button" aria-label="Drag to resize panel" tabIndex={0} onKeyDown={(e) => { if (e.key === 'ArrowUp') cycleSheetSnap(1); if (e.key === 'ArrowDown') cycleSheetSnap(-1); }}>
+            <span className="h-1 w-10 rounded-sm" style={{ background: 'var(--glass-border-strong)' }} />
+          </div>
+          <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-2 px-3 py-2" style={{ background: 'var(--glass-bg-strong)', borderBottom: '1px solid var(--glass-border)' }}>
+            <span className="hud-label">Inspector {selectedRegion ? `· ${selectedRegion.name}` : ''}</span>
+            <div className="flex items-center gap-1">
+              <button className="hud-btn px-2 lg:hidden" aria-label="Expand or collapse panel" onClick={() => cycleSheetSnap(1)}>{mobileSheetSnap === 'full' ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}</button>
+              <button className="hud-btn px-2 max-lg:hidden" aria-label="Close inspector" onClick={() => setIsInspectorOpen(false)}><X className="h-4 w-4" /></button>
+            </div>
+          </div>
           {selectedOverlayPoint ? (
             <div className="p-5 space-y-4">
               <div className="flex items-start justify-between gap-2">
@@ -3146,8 +3173,30 @@ export function App() {
               </div>
             </div>
           ) : null}
+          {!selectedRegion && !selectedStation && !selectedOverlayPoint && !selectedTransitLine && (
+            <div className="p-5 text-[12px] leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+              <div className="text-[13px] font-bold" style={{ color: 'var(--ink)' }}>Tap any area on the map to inspect it</div>
+              <p className="mt-1.5">You will see every dataset you have switched on for that area, the official source behind each number, and who represents it. Switch datasets on in Layers, then tap a coloured area.</p>
+            </div>
+          )}
         </aside>
+
+        {/* Re-open rails when panels are collapsed (desktop) */}
+        {!isLayerDrawerOpen && (
+          <button className="hud-btn hud-glass absolute left-3 top-[158px] z-30 max-lg:hidden" aria-label="Open layers drawer" onClick={() => setIsLayerDrawerOpen(true)}><PanelLeftOpen className="h-4 w-4" /> Layers</button>
+        )}
+        {!isInspectorOpen && (
+          <button className="hud-btn hud-glass absolute right-3 top-[158px] z-30 max-lg:hidden" aria-label="Open inspector" onClick={() => setIsInspectorOpen(true)}><Info className="h-4 w-4" /> Inspector</button>
+        )}
       </div>
+
+      {/* Mobile bottom tab bar */}
+      <nav className="hud-glass hud-glass-strong absolute inset-x-2 bottom-2 z-40 grid grid-cols-4 gap-1 p-1 lg:hidden" style={{ paddingBottom: 'max(4px, env(safe-area-inset-bottom))' }} aria-label="Map panels">
+        {([{ id: 'layers', label: 'Layers', icon: Layers }, { id: 'inspect', label: 'Inspect', icon: Info }, { id: 'stats', label: 'Table', icon: BarChart3 }] as const).map((tab) => (
+          <button key={tab.id} data-active={mobileTab === tab.id} aria-pressed={mobileTab === tab.id} onClick={() => { setMobileTab(tab.id); if (mobileSheetSnap === 'peek' && tab.id !== 'layers') setMobileSheetSnap('half'); }} className="hud-btn flex-col gap-0.5 py-1 text-[10px]" style={mobileTab === tab.id ? { background: 'var(--accent)', color: 'var(--accent-ink)', borderColor: 'var(--accent)' } : undefined}><tab.icon className="h-4 w-4" />{tab.label}</button>
+        ))}
+        <button onClick={() => navigateTo('upload')} className="hud-btn flex-col gap-0.5 py-1 text-[10px]" aria-label="Upload data"><Upload className="h-4 w-4" />Upload</button>
+      </nav>
 
       {/* Compare Modal */}
       <CompareModal

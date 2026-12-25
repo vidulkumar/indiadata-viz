@@ -2,7 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a101b" />
     <title>IndiaData.viz — Open Civic Data Studio &amp; GIS Map Explorer (Delhi-NCR)</title>
     <link
       href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
@@ -13,15 +14,16 @@
     <script src="https://unpkg.com/papaparse@5.4.1/papaparse.min.js"></script>
     <style>
       .maplibregl-popup-content {
-        background: #0f172a !important;
-        color: #f8fafc !important;
-        border-radius: 10px !important;
-        padding: 10px 14px !important;
-        border: 1px solid #334155 !important;
-        box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.6) !important;
+        background: rgba(10, 16, 27, 0.94) !important;
+        color: #eef3f8 !important;
+        border-radius: 7px !important;
+        padding: 10px 12px !important;
+        border: 1px solid rgba(255, 255, 255, 0.16) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 12px 32px rgba(2, 6, 17, 0.4) !important;
+        font-variant-numeric: tabular-nums;
       }
       .maplibregl-popup-tip {
-        border-top-color: #0f172a !important;
+        border-top-color: rgba(10, 16, 27, 0.94) !important;
       }
     </style>
   </head>
