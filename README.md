@@ -20,6 +20,7 @@ You can develop, seed a local SQLite database (`data/indiadata-local.sqlite`), a
 | `npm run db:seed` | Creates & seeds the local SQLite database (`data/indiadata-local.sqlite`) with all **740 verified GIS boundaries** (`7` Districts, `14` Lok Sabha PCs, `107` Assembly ACs, `612` Municipal Wards). |
 | `npm run dev` | Seeds the local SQLite DB (if needed) and starts the local full-stack dev server + API at **`http://localhost:3000`** (Upload page at **`http://localhost:3000/upload`**). |
 | `npm run verify` | **Run before `git push`:** Runs the automated local DB & zero-mock-data verification suite (`scripts/verify-local.mjs`), TypeScript typecheck (`tsc -b`), and production bundle build (`vite build`). |
+| `npm run preview:screenshots` | Starts the local DB-backed app and captures desktop/mobile screenshots of the map, upload page, and compare view into a timestamped folder under `artifacts/previews/`. One-time setup: `npx playwright install chromium`; on Linux, also run `sudo npx playwright install-deps chromium`. |
 | `npm run preview` | Serves the production build locally at **`http://localhost:3000`** backed by the local SQLite API. |
 
 ---

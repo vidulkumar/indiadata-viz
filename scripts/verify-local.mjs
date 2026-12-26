@@ -174,8 +174,8 @@ const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
 const defaultsSrc = fs.readFileSync(path.resolve('src/data/ncrDefaults.ts'), 'utf8');
 check(
   'Default visible layers are ONLY Green Cover (green_cover_pct) and Pollution (aqi_pm25)',
-  appSrc.includes("useState<MetricKey[]>([\n    'green_cover_pct',\n    'aqi_pm25',\n  ])") &&
-    appSrc.includes("useState<MetricKey>('green_cover_pct')")
+  /return presets\[lens \|\| ''\] \|\| \['green_cover_pct', 'aqi_pm25'\]/.test(appSrc) &&
+    /return value && ALL_METRIC_KEYS\.includes\(value\) \? value : 'green_cover_pct'/.test(appSrc)
 );
 check(
   'Frontend loads spatial layers & CPCB stations from /api/spatial-layers DB endpoint (not bundled in ncrDefaults.ts)',

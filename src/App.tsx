@@ -56,6 +56,7 @@ import {
   CircleAlert,
   RefreshCw,
   Database,
+  Download,
 } from 'lucide-react';
 
 declare global {
@@ -144,9 +145,9 @@ export function App() {
   const navigateTo = useCallback((page: 'map' | 'upload') => {
     setCurrentPage(page);
     if (typeof window !== 'undefined') {
-      const targetPath = page === 'upload' ? '/upload' : '/';
-      if (window.location.pathname !== targetPath) {
-        window.history.pushState({}, '', targetPath);
+        const targetPath = page === 'upload' ? '/upload' : '/';
+        if (window.location.pathname !== targetPath) {
+          window.history.pushState({}, '', `${targetPath}${window.location.search}`);
       }
     }
   }, []);
@@ -160,19 +161,41 @@ export function App() {
   }, []);
 
   // Theme & Map state
-  const [isDarkMode, setIsDarkMode] = useState<boolean>(false);
-  const [boundaryLevel, setBoundaryLevel] = useState<BoundaryLevel>('district');
-  const [focusHub, setFocusHub] = useState<FocusHubKey>('current');
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => new URLSearchParams(window.location.search).get('theme') === 'dark');
+  const [boundaryLevel, setBoundaryLevel] = useState<BoundaryLevel>(() => {
+    const value = new URLSearchParams(window.location.search).get('tier');
+    return value === 'constituency' || value === 'assembly' || value === 'ward' ? value : 'district';
+  });
+  const [focusHub, setFocusHub] = useState<FocusHubKey>(() => {
+    const value = new URLSearchParams(window.location.search).get('focus');
+    return FOCUS_NCR_HUBS.some((hub) => hub.key === value) ? value as FocusHubKey : 'current';
+  });
   const [detectedDistrictCode, setDetectedDistrictCode] = useState<string>('dl-nct');
   const [detectedDistrictName, setDetectedDistrictName] = useState<string>('NCT of Delhi');
   const [gpsStatus, setGpsStatus] = useState<'detecting' | 'gps' | 'default'>('detecting');
 
   // Default selected metrics: Green Cover (ISFR 2023) & CPCB Air Quality
-  const [activeMetric, setActiveMetric] = useState<MetricKey>('green_cover_pct');
-  const [selectedMetrics, setSelectedMetrics] = useState<MetricKey[]>([
-    'green_cover_pct',
-    'aqi_pm25',
-  ]);
+  const [activeMetric, setActiveMetric] = useState<MetricKey>(() => {
+    const value = new URLSearchParams(window.location.search).get('metric') as MetricKey | null;
+    return value && ALL_METRIC_KEYS.includes(value) ? value : 'green_cover_pct';
+  });
+  const [activeLens, setActiveLens] = useState<string>(() => {
+    const value = new URLSearchParams(window.location.search).get('lens');
+    return ['balanced', 'environment', 'wellbeing', 'opportunity', 'safety'].includes(value || '') ? value! : 'balanced';
+  });
+  const [selectedMetrics, setSelectedMetrics] = useState<MetricKey[]>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const lens = params.get('lens');
+    const urlMetrics = params.get('metrics')?.split(',') as MetricKey[] | undefined;
+    if (urlMetrics?.length && urlMetrics.every((metric) => ALL_METRIC_KEYS.includes(metric))) return urlMetrics;
+    const presets: Record<string, MetricKey[]> = {
+      environment: ['green_cover_pct', 'aqi_pm25', 'groundwater_extraction_pct'],
+      wellbeing: ['clean_fuel_pct', 'piped_water_pct', 'stunting_pct', 'hospital_beds_per_10k'],
+      opportunity: ['pupil_teacher_ratio', 'literacy_rate', 'population_density'],
+      safety: ['crime_rate_per_lakh', 'sex_ratio', 'population_density'],
+    };
+    return presets[lens || ''] || ['green_cover_pct', 'aqi_pm25'];
+  });
   const [metricOpacities, setMetricOpacities] = useState<Record<MetricKey, number>>(() => {
     const init = {} as Record<MetricKey, number>;
     for (const k of ALL_METRIC_KEYS) {
@@ -204,6 +227,9 @@ export function App() {
   // Region, Station & Verified Overlay Feature Selection
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedRegion, setSelectedRegion] = useState<Region | null>(null);
+  const requestedRegionCodeRef = useRef<string | null>(
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('region') : null
+  );
   const [selectedStation, setSelectedStation] = useState<AqiStation | null>(null);
   const [selectedOverlayPoint, setSelectedOverlayPoint] = useState<{
     point: VerifiedPointFeature;
@@ -373,7 +399,7 @@ export function App() {
         if (districts.length > 0) {
           const defaultDist =
             districts.find((d) => d.code === 'dl-nct') || districts[0];
-          setSelectedRegion(defaultDist);
+          if (!requestedRegionCodeRef.current) setSelectedRegion(defaultDist);
         }
         setLoadingTier(false);
 
@@ -538,7 +564,7 @@ export function App() {
           setDetectedDistrictCode(found.code);
           setDetectedDistrictName(found.name);
           setGpsStatus('gps');
-          setSelectedRegion(found);
+          if (!requestedRegionCodeRef.current) setSelectedRegion(found);
         } else {
           setGpsStatus('default');
         }
@@ -1269,8 +1295,16 @@ export function App() {
     const map = new window.maplibregl.Map({
       container: mapContainerRef.current,
       style: isDarkMode ? DARK_STYLE : LIGHT_STYLE,
-      center: [77.209, 28.6139],
-      zoom: 10.1,
+      center: (() => {
+        const values = new URLSearchParams(window.location.search).get('center')?.split(',').map(Number);
+        return values?.length === 2 && values.every(Number.isFinite) ? values : [77.209, 28.6139];
+      })(),
+      zoom: (() => {
+        const value = Number(new URLSearchParams(window.location.search).get('zoom'));
+        return Number.isFinite(value) && value > 0 ? value : 10.1;
+      })(),
+      bearing: Number(new URLSearchParams(window.location.search).get('bearing')) || 0,
+      pitch: Number(new URLSearchParams(window.location.search).get('pitch')) || 0,
       attributionControl: false,
     });
 
@@ -1282,6 +1316,15 @@ export function App() {
       renderBoundariesOnMap();
       renderTransitCorridorsOnMap();
       renderIdwCanvasOverlay();
+    });
+    map.on('moveend', () => {
+      const params = new URLSearchParams(window.location.search);
+      const center = map.getCenter();
+      params.set('center', `${center.lng.toFixed(4)},${center.lat.toFixed(4)}`);
+      params.set('zoom', map.getZoom().toFixed(2));
+      params.set('bearing', map.getBearing().toFixed(1));
+      params.set('pitch', map.getPitch().toFixed(1));
+      window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
     });
 
     map.on('mousemove', 'ncr-boundaries-fill', (e: any) => {
@@ -1623,6 +1666,64 @@ export function App() {
     navigateTo('map');
   };
 
+  useEffect(() => {
+    if (boundaryStatus !== 'ready') return;
+    const params = new URLSearchParams(window.location.search);
+    params.set('tier', boundaryLevel);
+    params.set('metric', activeMetric);
+    params.set('metrics', selectedMetrics.join(','));
+    params.set('lens', activeLens);
+    params.set('focus', focusHub);
+    if (selectedRegion) params.set('region', selectedRegion.code);
+    else if (!allRegions.some((region) => region.code === params.get('region'))) {
+      const hadRequestedRegion = params.has('region');
+      params.delete('region');
+      if (hadRequestedRegion && allRegions.length > 0) {
+        requestedRegionCodeRef.current = null;
+        const fallback = regionsByTier.district.find((region) => region.code === 'dl-nct') || regionsByTier.district[0];
+        if (fallback) setSelectedRegion(fallback);
+      }
+    }
+    if (isDarkMode) params.set('theme', 'dark');
+    else params.delete('theme');
+    const map = mapRef.current;
+    if (map) {
+      const center = map.getCenter();
+      params.set('center', `${center.lng.toFixed(4)},${center.lat.toFixed(4)}`);
+      params.set('zoom', map.getZoom().toFixed(2));
+      params.set('bearing', map.getBearing().toFixed(1));
+      params.set('pitch', map.getPitch().toFixed(1));
+    }
+    window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
+  }, [boundaryStatus, boundaryLevel, activeMetric, selectedMetrics, activeLens, focusHub, selectedRegion, isDarkMode, allRegions, regionsByTier.district]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const regionCode = params.get('region');
+    if (regionCode && boundaryStatus === 'ready') {
+      const match = allRegions.find((region) => region.code === regionCode);
+      if (match) {
+        setBoundaryLevel(match.level);
+        setSelectedRegion(match);
+      } else if (allRegions.length > 0) {
+        requestedRegionCodeRef.current = null;
+        const fallback = regionsByTier.district.find((region) => region.code === 'dl-nct') || regionsByTier.district[0];
+        if (fallback) setSelectedRegion(fallback);
+      }
+    }
+    const metric = params.get('metric') as MetricKey | null;
+    if (metric && ALL_METRIC_KEYS.includes(metric)) setActiveMetric(metric);
+    const metrics = params.get('metrics')?.split(',') as MetricKey[] | undefined;
+    if (metrics?.length && metrics.every((key) => ALL_METRIC_KEYS.includes(key))) setSelectedMetrics(metrics);
+    if (params.get('theme') === 'dark') setIsDarkMode(true);
+    const center = params.get('center')?.split(',').map(Number);
+    const zoom = Number(params.get('zoom'));
+    const map = mapRef.current;
+    if (map && center?.length === 2 && center.every(Number.isFinite) && Number.isFinite(zoom)) {
+      map.jumpTo({ center, zoom });
+    }
+  }, [allRegions, regionsByTier.district, boundaryStatus]);
+
   // ─── Render Dedicated Upload Data Page (`/upload`) ──────────────────────────
   if (currentPage === 'upload') {
     return (
@@ -1675,6 +1776,71 @@ export function App() {
     const map = mapRef.current;
     if (map) map.easeTo({ bearing: 0, pitch: 0, duration: 350 });
   };
+  const applyLens = (lens: string) => {
+    const presets: Record<string, MetricKey[]> = {
+      balanced: ['green_cover_pct', 'aqi_pm25'],
+      environment: ['green_cover_pct', 'aqi_pm25', 'groundwater_extraction_pct'],
+      wellbeing: ['clean_fuel_pct', 'piped_water_pct', 'stunting_pct', 'hospital_beds_per_10k'],
+      opportunity: ['pupil_teacher_ratio', 'literacy_rate', 'population_density'],
+      safety: ['crime_rate_per_lakh', 'sex_ratio', 'population_density'],
+    };
+    setActiveLens(lens);
+    setSelectedMetrics(presets[lens] || presets.balanced);
+    setActiveMetric((presets[lens] || presets.balanced)[0]);
+    setActiveCustomChoroplethId(null);
+  };
+  const exportMapCard = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1600;
+    canvas.height = 1000;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = isDarkMode ? '#0b1220' : '#f1f5f9';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = isDarkMode ? '#111c2d' : '#ffffff';
+    ctx.fillRect(54, 54, 1492, 892);
+    ctx.fillStyle = isDarkMode ? '#e2e8f0' : '#0f172a';
+    ctx.font = '700 46px system-ui';
+    ctx.fillText('IndiaData.viz · Civic Map Card', 92, 132);
+    ctx.font = '500 26px system-ui';
+    ctx.fillStyle = '#0f9f91';
+    ctx.fillText(`${boundaryLevel.toUpperCase()} · ${activeMetricCfg.shortLabel}`, 92, 190);
+    ctx.fillStyle = isDarkMode ? '#cbd5e1' : '#334155';
+    ctx.font = '24px system-ui';
+    ctx.fillText(selectedRegion ? `${selectedRegion.name}, ${selectedRegion.state}` : `${searchedRegions.length} mapped areas`, 92, 250);
+    ctx.fillText(`Civic lens: ${activeLens}  ·  Focus: ${focusHub}`, 92, 300);
+    ctx.fillStyle = '#0f9f91';
+    ctx.fillRect(92, 350, 1416, 2);
+    try {
+      const mapCanvas = mapRef.current?.getCanvas?.();
+      if (mapCanvas) {
+        ctx.drawImage(mapCanvas, 92, 370, 1416, 360);
+        ctx.strokeStyle = isDarkMode ? '#334155' : '#cbd5e1';
+        ctx.strokeRect(92, 370, 1416, 360);
+      }
+    } catch {
+      // Preserve the card data even when canvas snapshot access is blocked.
+    }
+    searchedRegions.slice(0, 5).forEach((region, index) => {
+      const y = 760 + index * 30;
+      ctx.fillStyle = isDarkMode ? '#e2e8f0' : '#0f172a';
+      ctx.font = '22px system-ui';
+      ctx.fillText(region.name, 100, y);
+      const value = getRegionChoroplethValue(region);
+      ctx.textAlign = 'right';
+      ctx.fillText(Number.isFinite(value) ? `${value} ${activeMetricCfg.unit}` : 'No data', 1480, y);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = isDarkMode ? '#334155' : '#e2e8f0';
+      ctx.fillRect(100, y + 10, 1380, 1);
+    });
+    ctx.fillStyle = isDarkMode ? '#64748b' : '#475569';
+    ctx.font = '18px system-ui';
+    ctx.fillText(`Generated ${new Date().toLocaleDateString('en-IN')} · Verified source links remain available in the app`, 92, 930);
+    const link = document.createElement('a');
+    link.download = `indiadata-${boundaryLevel}-${activeLens}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  };
 
   return (
     <div
@@ -1704,11 +1870,12 @@ export function App() {
             <button className="hud-btn max-lg:hidden" data-active={isLayerDrawerOpen} aria-label="Toggle layers drawer" onClick={() => setIsLayerDrawerOpen((v) => !v)}>{isLayerDrawerOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}<span className="hidden xl:inline">Layers</span></button>
             <button className="hud-btn max-lg:hidden" data-active={statsTrayOpen} aria-label="Toggle data table" onClick={() => setStatsTrayOpen((v) => !v)}><BarChart3 className="h-4 w-4" /><span className="hidden xl:inline">Table</span></button>
             <button className="hud-btn" aria-label="Compare regions" onClick={() => setIsCompareOpen(true)}><ArrowLeftRight className="h-4 w-4" /><span className="hidden sm:inline">Compare</span></button>
+            <button className="hud-btn" aria-label="Export PNG map card" onClick={exportMapCard}><Download className="h-4 w-4" /><span className="hidden xl:inline">PNG</span></button>
             <button className="hud-btn hud-btn-accent" aria-label="Upload data" onClick={() => navigateTo('upload')}><Upload className="h-4 w-4" /><span className="hidden sm:inline">Upload</span></button>
             <button className="hud-btn px-2" aria-label="Toggle dark or light basemap" onClick={() => setIsDarkMode((d) => !d)}>{isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
           </div>
         </div>
-        <div className="mt-2 flex gap-2 max-lg:flex-col max-lg:items-stretch lg:items-center">
+          <div className="map-search-row mt-2 flex gap-2 max-lg:flex-col max-lg:items-stretch lg:items-center">
           <div className="hud-seg seg-mobile overflow-x-auto hud-scroll" aria-label="Boundary level">
             {([{ id: 'district', label: 'Districts' }, { id: 'constituency', label: 'Lok Sabha' }, { id: 'assembly', label: 'Assemblies' }, { id: 'ward', label: 'Wards' }] as const).map((t) => (
               <button key={t.id} data-active={boundaryLevel === t.id} onClick={() => { setBoundaryLevel(t.id); const first = regionsByTier[t.id]?.[0]; if (first) setSelectedRegion(first); }}>{t.label}</button>
@@ -1721,12 +1888,24 @@ export function App() {
           </div>
           <span className="hud-numeric hidden shrink-0 text-[11px] sm:inline" style={{ color: 'var(--ink-2)' }}><strong>{searchedRegions.length}</strong> areas · <strong>{totalCheckedCount}</strong> layers on</span>
         </div>
-        <div className="mt-2 flex items-center gap-1 overflow-x-auto pb-0.5 hud-scroll max-lg:hidden" aria-label="Focus district">
+        <div className="mt-2 flex items-center gap-1 overflow-x-auto pb-0.5 hud-scroll focus-strip" aria-label="Focus district">
           <span className="flex shrink-0 items-center gap-1 text-[10px] font-semibold" style={{ color: 'var(--ink-3)' }}><LocateFixed className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} /> Focus</span>
           {FOCUS_NCR_HUBS.map((hub) => {
             const label = hub.key === 'current' ? `${detectedDistrictName} (${gpsStatus === 'gps' ? 'GPS' : 'Default'})` : hub.label;
             return <button key={hub.key} data-active={focusHub === hub.key} onClick={() => handleSelectFocusHub(hub.key)} className="hud-btn shrink-0 px-2 text-[11px]" style={focusHub === hub.key ? { background: 'var(--accent-dim)', color: 'var(--accent)', borderColor: 'var(--accent)' } : undefined}>{label}</button>;
           })}
+        </div>
+        <div className="mt-1.5 flex items-center gap-1 overflow-x-auto pb-0.5 hud-scroll" aria-label="Civic lenses">
+          <span className="shrink-0 text-[10px] font-semibold" style={{ color: 'var(--ink-3)' }}>Lens</span>
+          {[
+            ['balanced', 'Balanced'],
+            ['environment', 'Environment'],
+            ['wellbeing', 'Wellbeing'],
+            ['opportunity', 'Opportunity'],
+            ['safety', 'Safety'],
+          ].map(([key, label]) => (
+            <button key={key} className="hud-btn shrink-0 px-2 text-[10px]" data-active={activeLens === key} aria-pressed={activeLens === key} onClick={() => applyLens(key)}>{label}</button>
+          ))}
         </div>
         {/* Mobile active-dataset pill */}
         <div className="mt-1.5 flex items-center gap-2 text-[10px] lg:hidden mobile-active-context" style={{ color: 'var(--ink-2)' }}>

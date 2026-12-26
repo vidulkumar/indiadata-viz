@@ -46,17 +46,22 @@ export default function CompareModal({
     }
   }, [initialRegionA, regions]);
 
-  if (!isOpen) return null;
-
   const filteredPool =
     tierFilter === 'all' ? regions : regions.filter((r) => r.level === tierFilter);
 
-  const regionA = regions.find((r) => r.code === codeA) || filteredPool[0] || regions[0];
+  useEffect(() => {
+    if (!filteredPool.length) return;
+    if (!filteredPool.some((r) => r.code === codeA)) setCodeA(filteredPool[0].code);
+    if (!filteredPool.some((r) => r.code === codeB)) setCodeB(filteredPool[Math.min(1, filteredPool.length - 1)].code);
+  }, [tierFilter, regions]);
+
+  if (!isOpen) return null;
+
+  const regionA = filteredPool.find((r) => r.code === codeA) || filteredPool[0];
   const regionB =
-    regions.find((r) => r.code === codeB) ||
+    filteredPool.find((r) => r.code === codeB) ||
     filteredPool[1] ||
-    regions[1] ||
-    regions[0];
+    filteredPool[0];
 
   function handleSwap() {
     if (!regionA || !regionB) return;
@@ -80,21 +85,21 @@ export default function CompareModal({
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="compare-overlay fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="compare-shell hud-glass w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
           <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
+            <h2 className="text-base font-bold flex items-center gap-2">
               <ArrowLeftRight className="w-5 h-5 text-sky-400" />
-              Side-by-Side Verified Multi-Layer Civic Comparison
+              Compare Regions
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Compare ISFR 2023, CPCB AQI, CGWB Groundwater, NFHS-5 Health, UDISE+ Education, NCRB Safety &amp; Census across NCR
+            <p className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
+              Compare verified civic indicators across regions
             </p>
           </div>
           <button
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer"
+            className="text-slate-400 hover:text-slate-700 dark:hover:text-white p-1 rounded-lg cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -163,7 +168,7 @@ export default function CompareModal({
                     onChange={(e) => side.setCode(e.target.value)}
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-medium"
                   >
-                    {filteredPool.slice(0, 350).map((r) => (
+                    {filteredPool.map((r) => (
                       <option key={r.code} value={r.code}>
                         [{r.level.toUpperCase()}] {r.name} ({r.state})
                       </option>
@@ -246,21 +251,17 @@ export default function CompareModal({
             <div className="space-y-2.5">
               {visibleMetrics.map((key) => {
                 const cfg = METRIC_CONFIGS[key];
-                const valA = Number(
-                  key === 'population_density'
-                    ? regionA.population_density || regionA.density || 0
-                    : regionA[key] ?? 0
-                );
-                const valB = Number(
-                  key === 'population_density'
-                    ? regionB.population_density || regionB.density || 0
-                    : regionB[key] ?? 0
-                );
-                const maxVal = Math.max(valA, valB, 1);
-                const pctA = Math.round((valA / maxVal) * 100);
-                const pctB = Math.round((valB / maxVal) * 100);
+                const rawA = key === 'population_density' ? regionA.population_density ?? regionA.density : regionA[key];
+                const rawB = key === 'population_density' ? regionB.population_density ?? regionB.density : regionB[key];
+                const valA = rawA == null ? null : Number(rawA);
+                const valB = rawB == null ? null : Number(rawB);
+                const safeA = valA ?? 0;
+                const safeB = valB ?? 0;
+                const maxVal = Math.max(safeA, safeB, 1);
+                const pctA = Math.round((safeA / maxVal) * 100);
+                const pctB = Math.round((safeB / maxVal) * 100);
                 const deltaPct =
-                  valB > 0 ? (((valA - valB) / valB) * 100).toFixed(1) : '0.0';
+                  valA !== null && valB !== null && valB !== 0 ? (((valA - valB) / valB) * 100).toFixed(1) : null;
 
                 return (
                   <div
@@ -269,8 +270,7 @@ export default function CompareModal({
                   >
                     <div className="flex items-center justify-between text-xs tabular-nums">
                       <span className="font-semibold text-emerald-400 font-mono">
-                        {valA.toLocaleString('en-IN', { maximumFractionDigits: 1 })}{' '}
-                        {cfg.unit}
+                        {valA === null ? '—' : `${valA.toLocaleString('en-IN', { maximumFractionDigits: 1 })} ${cfg.unit}`}
                       </span>
                       <div className="flex flex-wrap items-center justify-center gap-2">
                         <a
@@ -294,12 +294,11 @@ export default function CompareModal({
                           </a>
                         )}
                         <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-400">
-                          {Number(deltaPct) > 0 ? `+${deltaPct}%` : `${deltaPct}%`} Δ
+                          {deltaPct === null ? 'Δ unavailable' : `${Number(deltaPct) > 0 ? '+' : ''}${deltaPct}% Δ`}
                         </span>
                       </div>
                       <span className="font-semibold text-sky-400 font-mono">
-                        {valB.toLocaleString('en-IN', { maximumFractionDigits: 1 })}{' '}
-                        {cfg.unit}
+                        {valB === null ? '—' : `${valB.toLocaleString('en-IN', { maximumFractionDigits: 1 })} ${cfg.unit}`}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-2 items-center">
@@ -323,11 +322,13 @@ export default function CompareModal({
               {/* Any Custom Uploaded Choropleth Layers */}
               {comparableCustomLayers.map((layer) => {
                 const dKey = layer.activeDate || layer.availableDates?.[0] || 'Latest';
-                const valA = Number(layer.choroplethByDate?.[dKey]?.[regionA.code] ?? 0);
-                const valB = Number(layer.choroplethByDate?.[dKey]?.[regionB.code] ?? 0);
-                const maxVal = Math.max(valA, valB, 1);
-                const pctA = Math.round((valA / maxVal) * 100);
-                const pctB = Math.round((valB / maxVal) * 100);
+                const rawA = layer.choroplethByDate?.[dKey]?.[regionA.code];
+                const rawB = layer.choroplethByDate?.[dKey]?.[regionB.code];
+                const valA = rawA == null ? null : Number(rawA);
+                const valB = rawB == null ? null : Number(rawB);
+                const maxVal = Math.max(valA ?? 0, valB ?? 0, 1);
+                const pctA = Math.round(((valA ?? 0) / maxVal) * 100);
+                const pctB = Math.round(((valB ?? 0) / maxVal) * 100);
                 return (
                   <div
                     key={layer.id}
@@ -335,7 +336,7 @@ export default function CompareModal({
                   >
                     <div className="flex items-center justify-between text-xs tabular-nums">
                       <span className="font-semibold text-emerald-400 font-mono">
-                        {valA.toLocaleString('en-IN')} {layer.unit}
+                        {valA === null ? '—' : `${valA.toLocaleString('en-IN')} ${layer.unit}`}
                       </span>
                       <div className="flex items-center gap-2">
                         <span className="font-medium text-sky-400">{layer.name}</span>
@@ -351,7 +352,7 @@ export default function CompareModal({
                         )}
                       </div>
                       <span className="font-semibold text-sky-400 font-mono">
-                        {valB.toLocaleString('en-IN')} {layer.unit}
+                        {valB === null ? '—' : `${valB.toLocaleString('en-IN')} ${layer.unit}`}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-2 items-center">

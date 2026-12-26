@@ -122,6 +122,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
 
   // Step 2: File / API Data Input
   const [sourceTab, setSourceTab] = useState<SourceTab>('csv');
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
   const [rawCsvInput, setRawCsvInput] = useState('');
   const [rows, setRows] = useState<Array<Record<string, unknown>>>([]);
   const [fileName, setFileName] = useState('');
@@ -449,6 +450,10 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
       );
       return;
     }
+    if (!cleanMetric || !cleanUnit) {
+      setErrorMsg('Please provide both a metric name and measurement unit.');
+      return;
+    }
     if (rows.length === 0) {
       setErrorMsg('Please upload or load a dataset table first.');
       return;
@@ -589,13 +594,13 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
 
   return (
     <div
-      className={`min-h-screen w-full transition-colors ${
+      className={`upload-page min-h-screen w-full transition-colors ${
         isDarkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
       }`}
     >
       {/* Top Bar */}
       <header
-        className={`sticky top-0 z-30 border-b px-6 py-4 backdrop-blur-md flex items-center justify-between ${
+        className={`upload-header sticky top-0 z-30 border-b px-6 py-4 backdrop-blur-md flex items-center justify-between ${
           isDarkMode
             ? 'bg-slate-900/90 border-slate-800'
             : 'bg-white/90 border-slate-200'
@@ -603,6 +608,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
       >
         <div className="flex items-center gap-4">
           <button
+            aria-label="Back to Map"
             onClick={onBackToMap}
             className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
               isDarkMode
@@ -611,7 +617,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
             }`}
           >
             <ArrowLeft className="w-4 h-4" />
-            Back to Map Explorer
+              Back to Map
           </button>
           <div>
             <h1 className="text-base font-bold tracking-tight flex items-center gap-2">
@@ -630,6 +636,19 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
 
       <main className="max-w-6xl mx-auto px-6 py-8">
         <form onSubmit={handlePublish} className="space-y-8">
+          <nav aria-label="Upload steps" className="grid grid-cols-3 gap-2">
+            {([
+              [1, 'Describe'],
+              [2, 'Add data'],
+              [3, 'Review & publish'],
+            ] as const).map(([step, label]) => (
+              <button key={step} type="button" onClick={() => setWizardStep(step)} disabled={step === 3 && rows.length === 0}
+                className={`rounded-xl border px-3 py-2 text-left text-xs font-semibold ${wizardStep === step ? 'border-teal-500 bg-teal-500/10 text-teal-600' : isDarkMode ? 'border-slate-700 text-slate-400' : 'border-slate-200 text-slate-500'}`}
+                aria-current={wizardStep === step ? 'step' : undefined}>
+                <span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-teal-500 text-[10px] text-slate-950">{step}</span>{label}
+              </button>
+            ))}
+          </nav>
           {errorMsg && (
             <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-3">
               <AlertCircle className="w-5 h-5 text-rose-400 shrink-0" />
@@ -639,6 +658,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
 
           {/* STEP 1: REQUIRED DATA EXPLANATION & ADMINISTRATIVE TARGET */}
           <section
+            hidden={wizardStep !== 1}
             className={`p-6 rounded-2xl border ${
               isDarkMode
                 ? 'bg-slate-900/70 border-slate-800'
@@ -649,7 +669,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
               <span className="w-6 h-6 rounded-full bg-teal-500 text-slate-950 font-bold text-xs flex items-center justify-center">
                 1
               </span>
-              <h2 className="text-sm font-bold uppercase tracking-wider text-teal-400">
+              <h2 className="upload-section-title text-sm font-bold tracking-wider">
                 Required: Explain Dataset & Select Administrative Mapping Level
               </h2>
             </div>
@@ -661,7 +681,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
                 </label>
                 <input
                   type="text"
-                  required
+                  required={wizardStep === 1}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="e.g., Delhi Assembly Rooftop Solar Installations (2025)"
@@ -679,7 +699,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
                 </label>
                 <input
                   type="text"
-                  required
+                  required={wizardStep === 1}
                   value={publisher}
                   onChange={(e) => setPublisher(e.target.value)}
                   placeholder="e.g., Ministry of New & Renewable Energy / Delhi Statistical Handbook"
@@ -697,7 +717,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
                 </label>
                 <input
                   type="url"
-                  required
+                  required={wizardStep === 1}
                   value={sourceUrl}
                   onChange={(e) => setSourceUrl(e.target.value)}
                   placeholder="https://data.gov.in/resource/... or official government report link"
@@ -768,7 +788,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
                   Dataset Explanation & Mapping Context <span className="text-rose-400">*</span>
                 </label>
                 <textarea
-                  required
+                  required={wizardStep === 1}
                   rows={3}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
@@ -787,7 +807,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
                 </label>
                 <input
                   type="text"
-                  required
+                  required={wizardStep === 1}
                   value={metricLabel}
                   onChange={(e) => setMetricLabel(e.target.value)}
                   placeholder="e.g., Installed Solar Capacity or Voter Turnout"
@@ -806,7 +826,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
                   </label>
                   <input
                     type="text"
-                    required
+                    required={wizardStep === 1}
                     value={unit}
                     onChange={(e) => setUnit(e.target.value)}
                     placeholder="e.g., %, MW, µg/m³, ₹ Cr"
@@ -832,6 +852,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
 
           {/* STEP 2: LOAD FILE OR API */}
           <section
+            hidden={wizardStep !== 2}
             className={`p-6 rounded-2xl border ${
               isDarkMode
                 ? 'bg-slate-900/70 border-slate-800'
@@ -1118,6 +1139,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
           {/* STEP 3: COLUMN MAPPING & LIVE BOUNDARY VERIFICATION */}
           {rows.length > 0 && (
             <section
+              hidden={wizardStep !== 3}
               className={`p-6 rounded-2xl border ${
                 isDarkMode
                   ? 'bg-slate-900/70 border-slate-800'
@@ -1389,6 +1411,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
 
           {mappingMode === 'choropleth' && rows.length > 0 && (
             <section
+              hidden={wizardStep !== 3}
               className={`p-6 rounded-2xl border ${isDarkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-white border-slate-200 shadow-sm'}`}
             >
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
@@ -1455,6 +1478,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
 
           {liveSource && rows.length > 0 && (
             <section
+              hidden={wizardStep !== 3}
               className={`p-6 rounded-2xl border ${isDarkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-white border-slate-200 shadow-sm'}`}
             >
               <h2 className="text-sm font-bold uppercase tracking-wider text-teal-400 mb-2">
@@ -1509,8 +1533,18 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
           )}
 
           {/* SUBMIT BUTTON */}
-          <div className="flex items-center justify-end gap-4">
+          <div className="flex items-center justify-between gap-4">
+            <button type="button" onClick={() => setWizardStep((step) => step === 3 ? 2 : 1)} disabled={wizardStep === 1}
+              className="rounded-xl border px-4 py-2.5 text-xs font-semibold disabled:opacity-40">Back</button>
             <button
+              hidden={wizardStep === 3}
+              type="button"
+              onClick={() => setWizardStep((step) => step === 1 ? 2 : rows.length ? 3 : 2)}
+              className="rounded-xl bg-teal-500 px-5 py-2.5 text-xs font-bold text-slate-950">
+              {wizardStep === 1 ? 'Continue to data' : rows.length ? 'Review dataset' : 'Load data first'}
+            </button>
+            <button
+              hidden={wizardStep !== 3}
               type="button"
               onClick={onBackToMap}
               className="px-5 py-2.5 rounded-xl border border-slate-700 text-xs font-semibold text-slate-300 hover:bg-slate-800 cursor-pointer"
@@ -1518,6 +1552,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
               Cancel
             </button>
             <button
+              hidden={wizardStep !== 3}
               type="submit"
               disabled={submitting || rows.length === 0}
               className="flex items-center gap-2 px-6 py-3 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-50 text-slate-950 font-bold text-xs shadow-lg shadow-teal-500/20 cursor-pointer"
