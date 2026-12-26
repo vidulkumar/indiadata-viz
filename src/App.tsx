@@ -1663,7 +1663,7 @@ export function App() {
   };
   const sheetSnapClass =
     mobileSheetSnap === 'peek'
-      ? 'max-lg:h-[178px]'
+      ? 'max-lg:h-[78px]'
       : mobileSheetSnap === 'half'
         ? 'max-lg:h-[54dvh]'
         : 'max-lg:h-[86dvh]';
@@ -1681,7 +1681,7 @@ export function App() {
       className={`relative h-[100dvh] w-full overflow-hidden select-none ${isDarkMode ? 'theme-dark bg-slate-950 text-slate-100' : 'theme-light bg-slate-100 text-slate-900'}`}
     >
       {/* ─── FLOATING COMMAND HUD: brand, tier, search, actions ─────────────── */}
-      <header className="hud-glass hud-glass-strong absolute left-2 right-2 top-2 z-40 px-2.5 py-2 sm:left-3 sm:right-3 sm:top-3">
+      <header className="hud-glass hud-glass-strong mobile-command absolute left-2 right-2 top-2 z-40 px-2.5 py-2 sm:left-3 sm:right-3 sm:top-3">
         <div className="flex items-center gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <div className="hud-chip flex h-8 w-8 shrink-0 items-center justify-center" style={{ color: 'var(--accent)' }}>
@@ -1721,7 +1721,7 @@ export function App() {
           </div>
           <span className="hud-numeric hidden shrink-0 text-[11px] sm:inline" style={{ color: 'var(--ink-2)' }}><strong>{searchedRegions.length}</strong> areas · <strong>{totalCheckedCount}</strong> layers on</span>
         </div>
-        <div className="mt-2 flex items-center gap-1 overflow-x-auto pb-0.5 hud-scroll" aria-label="Focus district">
+        <div className="mt-2 flex items-center gap-1 overflow-x-auto pb-0.5 hud-scroll max-lg:hidden" aria-label="Focus district">
           <span className="flex shrink-0 items-center gap-1 text-[10px] font-semibold" style={{ color: 'var(--ink-3)' }}><LocateFixed className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} /> Focus</span>
           {FOCUS_NCR_HUBS.map((hub) => {
             const label = hub.key === 'current' ? `${detectedDistrictName} (${gpsStatus === 'gps' ? 'GPS' : 'Default'})` : hub.label;
@@ -1729,7 +1729,7 @@ export function App() {
           })}
         </div>
         {/* Mobile active-dataset pill */}
-        <div className="mt-1.5 flex items-center gap-2 text-[10px] lg:hidden" style={{ color: 'var(--ink-2)' }}>
+        <div className="mt-1.5 flex items-center gap-2 text-[10px] lg:hidden mobile-active-context" style={{ color: 'var(--ink-2)' }}>
           <span className="hud-chip truncate px-1.5 py-1 font-semibold" style={{ color: 'var(--accent)' }}>{activeCustomChoropleth ? activeCustomChoropleth.name : activeMetricCfg.shortLabel}</span>
           <span className="hud-numeric shrink-0">{boundaryLevel} · {searchedRegions.length} areas</span>
         </div>
@@ -1741,12 +1741,19 @@ export function App() {
         <aside
           ref={sheetRef}
           aria-label="Layer catalog"
-          className={`hud-glass hud-rise absolute z-30 flex flex-col overflow-hidden transition-[transform,opacity] duration-200 max-lg:inset-x-2 max-lg:bottom-[74px] lg:bottom-3 lg:left-3 lg:top-[158px] lg:w-[348px] ${sheetSnapClass} ${mobileTab === 'layers' ? '' : 'max-lg:hidden'} ${isLayerDrawerOpen ? '' : 'lg:pointer-events-none lg:-translate-x-[112%] lg:opacity-0'}`}
+          className={`hud-glass hud-rise mobile-sheet absolute z-30 flex flex-col overflow-hidden transition-[transform,opacity] duration-200 max-lg:inset-x-2 max-lg:bottom-[70px] lg:bottom-3 lg:left-3 lg:top-[158px] lg:w-[348px] ${sheetSnapClass} ${mobileSheetSnap === 'peek' ? 'mobile-sheet-peek' : ''} ${mobileTab === 'layers' ? '' : 'max-lg:hidden'} ${isLayerDrawerOpen ? '' : 'lg:pointer-events-none lg:-translate-x-[112%] lg:opacity-0'}`}
           style={{ borderRadius: 'var(--radius-panel)' }}
         >
           <div className="sheet-handle flex shrink-0 items-center justify-center pt-2 lg:hidden" onPointerDown={onSheetPointerDown} onPointerUp={onSheetPointerUp} role="button" aria-label="Drag to resize panel" tabIndex={0} onKeyDown={(e) => { if (e.key === 'ArrowUp') cycleSheetSnap(1); if (e.key === 'ArrowDown') cycleSheetSnap(-1); }}>
             <span className="h-1 w-10 rounded-sm" style={{ background: 'var(--glass-border-strong)' }} />
           </div>
+          <button type="button" className="mobile-peek-summary mx-3 mt-2 hidden items-center justify-between gap-3 border-t px-1 pt-2 text-left text-xs lg:hidden" style={{ borderColor: 'var(--glass-border)' }} onClick={() => setMobileSheetSnap('half')}>
+            <span className="flex min-w-0 items-center gap-2">
+              <Layers className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
+              <span className="truncate font-semibold">Layers</span>
+            </span>
+            <span className="shrink-0 text-[11px]" style={{ color: 'var(--ink-2)' }}>{totalCheckedCount} active · tap to open</span>
+          </button>
           {/* Left Panel Sticky Header: Title + Search + Category Filter Pills */}
           <div
             className={`space-y-3 p-3.5 shrink-0 ${isDarkMode ? '' : ''}`}
@@ -2133,7 +2140,7 @@ export function App() {
           <div ref={mapContainerRef} className="absolute inset-0 h-full w-full" aria-label="Interactive map of Delhi NCR civic data" role="application" />
 
           {/* Custom map controls: zoom, reset north, my district */}
-          <div className="hud-glass absolute right-2 top-[238px] z-20 flex flex-col overflow-hidden sm:right-3 lg:top-[158px]" role="group" aria-label="Map controls">
+          <div className="hud-glass absolute right-2 top-[142px] z-20 flex flex-col overflow-hidden sm:right-3 lg:top-[158px]" role="group" aria-label="Map controls">
             <button className="hud-btn border-0 px-2" style={{ borderRadius: 0 }} aria-label="Zoom in" onClick={() => zoomBy(1)}><Plus className="h-4 w-4" /></button>
             <button className="hud-btn border-0 px-2" style={{ borderRadius: 0, borderTop: '1px solid var(--glass-border)' }} aria-label="Zoom out" onClick={() => zoomBy(-1)}><Minus className="h-4 w-4" /></button>
             <button className="hud-btn border-0 px-2" style={{ borderRadius: 0, borderTop: '1px solid var(--glass-border)' }} aria-label="Reset north" onClick={resetNorth}><Compass className="h-4 w-4" /></button>
@@ -2160,7 +2167,7 @@ export function App() {
 
           {/* Ward Rural / Industrial Gap Notice Banner */}
           {boundaryLevel === 'ward' && (
-            <div className="hud-glass absolute left-2 right-2 top-[216px] z-10 flex items-start gap-2 p-2.5 text-[11px] sm:left-3 sm:right-auto sm:max-w-md lg:left-[364px] lg:top-[158px]">
+            <div className="hud-glass absolute left-2 right-2 top-[142px] z-10 flex items-start gap-2 p-2.5 text-[11px] sm:left-3 sm:right-auto sm:max-w-md lg:left-[364px] lg:top-[158px]">
               <Info className="w-4 h-4 text-teal-500 shrink-0 mt-0.5" />
               <span>
                 Showing <strong>612 digitized Urban Local Body (ULB) wards</strong> across MCD, NDMC, Delhi Cantt, MCF, MCG, GMC &amp; Sonipat MC with parent district outlines. Unfilled gaps between cities represent rural Gram Panchayats or Industrial Authorities.

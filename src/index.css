@@ -141,6 +141,15 @@ input[type="range"] { accent-color: var(--accent); }
 @media (min-width: 1024px) { .maplibregl-ctrl-bottom-right { bottom: 12px !important; right: 392px !important; } }
 
 /* Mobile bottom sheet snaps (applied below lg) */
+.mobile-peek-summary { min-height: 34px; }
+.mobile-sheet-peek > :not(.sheet-handle):not(.mobile-peek-summary) { display: none !important; }
+.mobile-sheet-peek > .mobile-peek-summary { display: flex !important; }
+@media (max-width: 1023.5px) {
+  .mobile-command { padding: 6px 8px; }
+  .mobile-command > div + div { margin-top: 6px; }
+  .mobile-active-context { display: none !important; }
+  .maplibregl-ctrl-bottom-right { bottom: 146px !important; }
+}
 .sheet-handle { touch-action: none; cursor: grab; }
 .sheet-handle:active { cursor: grabbing; }
 @keyframes hud-skeleton { 0% { opacity: .45; } 50% { opacity: .95; } 100% { opacity: .45; } }
