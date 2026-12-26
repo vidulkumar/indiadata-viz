@@ -65,8 +65,8 @@ declare global {
   }
 }
 
-const DARK_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
-const LIGHT_STYLE = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
+const DARK_STYLE = 'https://tiles.openfreemap.org/styles/fiord';
+const LIGHT_STYLE = 'https://tiles.openfreemap.org/styles/positron';
 
 type LayerCategoryFilter =
   | 'all'
@@ -199,7 +199,7 @@ export function App() {
   const [metricOpacities, setMetricOpacities] = useState<Record<MetricKey, number>>(() => {
     const init = {} as Record<MetricKey, number>;
     for (const k of ALL_METRIC_KEYS) {
-      init[k] = k === 'aqi_pm25' ? 0.78 : 0.68;
+      init[k] = k === 'aqi_pm25' ? 0.78 : k === 'green_cover_pct' ? 0.62 : 0.68;
     }
     return init;
   });
@@ -260,8 +260,8 @@ export function App() {
   const [chartMode, setChartMode] = useState<'radar' | 'bar'>('radar');
 
   // HUD / responsive sheet state
-  const [isLayerDrawerOpen, setIsLayerDrawerOpen] = useState<boolean>(true);
-  const [isInspectorOpen, setIsInspectorOpen] = useState<boolean>(true);
+  const [isLayerDrawerOpen, setIsLayerDrawerOpen] = useState<boolean>(false);
+  const [isInspectorOpen, setIsInspectorOpen] = useState<boolean>(false);
   const [statsTrayOpen, setStatsTrayOpen] = useState<boolean>(false);
   const [mobileSheetSnap, setMobileSheetSnap] = useState<'peek' | 'half' | 'full'>('peek');
   const [mobileTab, setMobileTab] = useState<'layers' | 'inspect' | 'stats'>('layers');
@@ -298,12 +298,17 @@ export function App() {
   );
 
   // Compare Modal
-  const [isCompareOpen, setIsCompareOpen] = useState<boolean>(false);
+  const [isCompareOpen, setIsCompareOpen] = useState<boolean>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return Boolean(params.get('areaA')?.trim() || params.get('areaB')?.trim());
+  });
 
   // MapLibre refs
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<any>(null);
   const mapReadyRef = useRef<boolean>(false);
+  const [mapStyleReady, setMapStyleReady] = useState(false);
+  const [mapIdle, setMapIdle] = useState(false);
   const stationMarkersRef = useRef<any[]>([]);
   const overlayMarkersRef = useRef<any[]>([]);
   const customPointMarkersRef = useRef<any[]>([]);
@@ -311,9 +316,55 @@ export function App() {
 
   // Reveal the inspector on desktop and open the Inspect tab on mobile/tablet.
   const openInspector = useCallback(() => {
+    setIsLayerDrawerOpen(false);
     setIsInspectorOpen(true);
     setMobileTab('inspect');
-    setMobileSheetSnap((snap) => (snap === 'peek' ? 'half' : snap));
+    setMobileSheetSnap('half');
+    const map = mapRef.current;
+    if (map) {
+      const mobile = window.matchMedia('(max-width: 1023px)').matches;
+      map.easeTo({
+        padding: mobile
+          ? { top: 120, right: 16, bottom: Math.round(window.innerHeight * 0.45), left: 16 }
+          : { top: 76, right: 392, bottom: 16, left: 16 },
+        duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 350,
+      });
+    }
+  }, []);
+
+  const closeInspector = useCallback(() => {
+    setIsInspectorOpen(false);
+    setMobileSheetSnap('peek');
+    const map = mapRef.current;
+    if (map) map.easeTo({
+      padding: { top: 16, right: 16, bottom: 16, left: 16 },
+      duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 300,
+    });
+  }, []);
+
+  const openLayers = useCallback(() => {
+    setIsInspectorOpen(false);
+    const nextOpen = !isLayerDrawerOpen;
+    setIsLayerDrawerOpen(nextOpen);
+    setMobileTab('layers');
+    const map = mapRef.current;
+    if (map) {
+      map.easeTo({
+        padding: nextOpen
+          ? { top: 108, right: 16, bottom: 16, left: 416 }
+          : { top: 16, right: 16, bottom: 16, left: 16 },
+        duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 350,
+      });
+    }
+  }, [isLayerDrawerOpen]);
+
+  const closeCompare = useCallback(() => {
+    setIsCompareOpen(false);
+    const params = new URLSearchParams(window.location.search);
+    params.delete('areaA');
+    params.delete('areaB');
+    const query = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
   }, []);
 
   // ─── 1. Load Verified GIS Boundaries & Spatial Layers via Database APIs ──────
@@ -1007,7 +1058,7 @@ export function App() {
             'line-dasharray': [3, 2],
             'line-opacity': 0.55,
           },
-        });
+        }, map.getStyle()?.layers?.find((layer: any) => layer.type === 'symbol')?.id);
       }
 
       if (map.getLayer('ncr-district-backdrop-line')) {
@@ -1069,7 +1120,7 @@ export function App() {
               baseFillOpacity,
             ],
           },
-        });
+        }, map.getStyle().layers.find((layer: any) => layer.type === 'symbol')?.id);
 
         map.addLayer({
           id: 'ncr-boundaries-line',
@@ -1089,7 +1140,7 @@ export function App() {
               boundaryLevel === 'ward' ? 0.75 : 1.25,
             ],
           },
-        });
+        }, map.getStyle().layers.find((layer: any) => layer.type === 'symbol')?.id);
       }
     } catch {
       // style transition in progress
@@ -1103,8 +1154,12 @@ export function App() {
     selectedRegion,
     isDarkMode,
     regionsByTier.district,
+    regionsByTier[boundaryLevel],
+    searchQuery,
     getRegionChoroplethValue,
   ]);
+  const renderBoundariesOnMapRef = useRef(renderBoundariesOnMap);
+  renderBoundariesOnMapRef.current = renderBoundariesOnMap;
 
   // ─── Render Verified Line Corridors (e.g., DMRC Metro, Aqua Line & Namo Bharat RRTS) ───
   const renderTransitCorridorsOnMap = useCallback(() => {
@@ -1161,7 +1216,7 @@ export function App() {
             'line-width': 5.5,
             'line-opacity': ['get', 'opacity'],
           },
-        });
+        }, map.getStyle().layers.find((layer: any) => layer.type === 'symbol')?.id);
 
         map.addLayer({
           id: 'ncr-transit-corridors-line',
@@ -1176,12 +1231,14 @@ export function App() {
             'line-width': 3.5,
             'line-opacity': ['get', 'opacity'],
           },
-        });
+        }, map.getStyle().layers.find((layer: any) => layer.type === 'symbol')?.id);
       }
     } catch {
       // style transition in progress
     }
   }, [verifiedOverlayLayers, activeOverlayIds, overlayOpacities, isDarkMode]);
+  const renderTransitCorridorsOnMapRef = useRef(renderTransitCorridorsOnMap);
+  renderTransitCorridorsOnMapRef.current = renderTransitCorridorsOnMap;
 
   // ─── Render IDW Continuous Pollution Field ─────────────────────────────────
   const renderIdwCanvasOverlay = useCallback(() => {
@@ -1280,11 +1337,13 @@ export function App() {
         type: 'raster',
         source: 'cpcb-idw-source',
         paint: { 'raster-opacity': aqiLayerOpacity },
-      });
+      }, map.getStyle().layers.find((layer: any) => layer.type === 'symbol')?.id);
     } catch {
       // style transition in progress
     }
   }, [showAqiLayer, aqiDisplayMode, aqiStations, metricOpacities.aqi_pm25]);
+  const renderIdwCanvasOverlayRef = useRef(renderIdwCanvasOverlay);
+  renderIdwCanvasOverlayRef.current = renderIdwCanvasOverlay;
 
   // ─── Initialize MapLibre GL Map & Event Listeners ──────────────────────────
   useEffect(() => {
@@ -1311,12 +1370,17 @@ export function App() {
     // No NavigationControl: the custom glass zoom/north/locate cluster replaces it (avoids duplicate controls).
     mapRef.current = map;
 
-    map.on('load', () => {
+    map.on('style.load', () => {
       mapReadyRef.current = true;
-      renderBoundariesOnMap();
-      renderTransitCorridorsOnMap();
-      renderIdwCanvasOverlay();
+      setMapStyleReady(true);
+      setMapIdle(false);
+      renderBoundariesOnMapRef.current();
+      renderTransitCorridorsOnMapRef.current();
+      renderIdwCanvasOverlayRef.current();
     });
+    map.on('movestart', () => setMapIdle(false));
+    map.on('dataloading', () => setMapIdle(false));
+    map.on('idle', () => setMapIdle(true));
     map.on('moveend', () => {
       const params = new URLSearchParams(window.location.search);
       const center = map.getCenter();
@@ -1324,7 +1388,8 @@ export function App() {
       params.set('zoom', map.getZoom().toFixed(2));
       params.set('bearing', map.getBearing().toFixed(1));
       params.set('pitch', map.getPitch().toFixed(1));
-      window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
+      const query = params.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
     });
 
     map.on('mousemove', 'ncr-boundaries-fill', (e: any) => {
@@ -1370,13 +1435,21 @@ export function App() {
         setSelectedRegion(found);
         openInspector();
         if (found.center) {
-          map.flyTo({ center: found.center, duration: 650 });
+          map.easeTo({
+            center: found.center,
+            padding: window.matchMedia('(max-width: 1023px)').matches
+              ? { top: 120, right: 16, bottom: Math.round(window.innerHeight * 0.45), left: 16 }
+              : { top: 76, right: 392, bottom: 16, left: 16 },
+            duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 650,
+          });
         }
       }
     });
 
     return () => {
       mapReadyRef.current = false;
+      setMapStyleReady(false);
+      setMapIdle(false);
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
@@ -1393,18 +1466,21 @@ export function App() {
     prevDarkModeRef.current = isDarkMode;
 
     mapReadyRef.current = false;
-    map.setStyle(isDarkMode ? DARK_STYLE : LIGHT_STYLE);
-    map.once('style.load', () => {
-      mapReadyRef.current = true;
-      renderBoundariesOnMap();
-      renderTransitCorridorsOnMap();
-      renderIdwCanvasOverlay();
-    });
+    setMapStyleReady(false);
+    setMapIdle(false);
+    map.setStyle(isDarkMode ? DARK_STYLE : LIGHT_STYLE, { diff: false });
   }, [isDarkMode, renderBoundariesOnMap, renderTransitCorridorsOnMap, renderIdwCanvasOverlay]);
 
   useEffect(() => {
     renderBoundariesOnMap();
   }, [renderBoundariesOnMap]);
+
+  // Boundary responses can complete before MapLibre's style is ready. Re-apply
+  // the complete feature collection once both sides have reached their ready state.
+  useEffect(() => {
+    if (currentPage !== 'map' || boundaryStatus !== 'ready' || !mapReadyRef.current) return;
+    renderBoundariesOnMap();
+  }, [currentPage, boundaryStatus, regionsByTier, renderBoundariesOnMap]);
 
   useEffect(() => {
     renderTransitCorridorsOnMap();
@@ -1694,7 +1770,8 @@ export function App() {
       params.set('bearing', map.getBearing().toFixed(1));
       params.set('pitch', map.getPitch().toFixed(1));
     }
-    window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
+    const query = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
   }, [boundaryStatus, boundaryLevel, activeMetric, selectedMetrics, activeLens, focusHub, selectedRegion, isDarkMode, allRegions, regionsByTier.district]);
 
   useEffect(() => {
@@ -1715,13 +1792,6 @@ export function App() {
     if (metric && ALL_METRIC_KEYS.includes(metric)) setActiveMetric(metric);
     const metrics = params.get('metrics')?.split(',') as MetricKey[] | undefined;
     if (metrics?.length && metrics.every((key) => ALL_METRIC_KEYS.includes(key))) setSelectedMetrics(metrics);
-    if (params.get('theme') === 'dark') setIsDarkMode(true);
-    const center = params.get('center')?.split(',').map(Number);
-    const zoom = Number(params.get('zoom'));
-    const map = mapRef.current;
-    if (map && center?.length === 2 && center.every(Number.isFinite) && Number.isFinite(zoom)) {
-      map.jumpTo({ center, zoom });
-    }
   }, [allRegions, regionsByTier.district, boundaryStatus]);
 
   // ─── Render Dedicated Upload Data Page (`/upload`) ──────────────────────────
@@ -1729,6 +1799,7 @@ export function App() {
     return (
       <UploadDataPage
         allRegions={allRegions}
+        regionsReady={boundaryStatus === 'ready'}
         isDarkMode={isDarkMode}
         onBackToMap={() => navigateTo('map')}
         onPublishLayer={handlePublishLayer}
@@ -1764,10 +1835,10 @@ export function App() {
   };
   const sheetSnapClass =
     mobileSheetSnap === 'peek'
-      ? 'max-lg:h-[78px]'
+       ? 'max-lg:h-[76px]'
       : mobileSheetSnap === 'half'
-        ? 'max-lg:h-[54dvh]'
-        : 'max-lg:h-[86dvh]';
+        ? 'max-lg:h-[44dvh]'
+        : 'max-lg:h-[88dvh]';
   const zoomBy = (delta: number) => {
     const map = mapRef.current;
     if (map) map.zoomTo(map.getZoom() + delta, { duration: 250 });
@@ -1844,6 +1915,10 @@ export function App() {
 
   return (
     <div
+      data-theme={isDarkMode ? 'dark' : 'light'}
+      data-map-ready={mapStyleReady ? 'true' : 'false'}
+      data-map-idle={mapIdle ? 'true' : 'false'}
+      data-boundaries-ready={boundaryStatus === 'ready' ? 'true' : 'false'}
       className={`relative h-[100dvh] w-full overflow-hidden select-none ${isDarkMode ? 'theme-dark bg-slate-950 text-slate-100' : 'theme-light bg-slate-100 text-slate-900'}`}
     >
       {/* ─── FLOATING COMMAND HUD: brand, tier, search, actions ─────────────── */}
@@ -1867,7 +1942,7 @@ export function App() {
             ))}
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            <button className="hud-btn max-lg:hidden" data-active={isLayerDrawerOpen} aria-label="Toggle layers drawer" onClick={() => setIsLayerDrawerOpen((v) => !v)}>{isLayerDrawerOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}<span className="hidden xl:inline">Layers</span></button>
+            <button className="hud-btn max-lg:hidden" data-active={isLayerDrawerOpen} aria-label="Toggle layers drawer" onClick={openLayers}>{isLayerDrawerOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}<span className="hidden xl:inline">Layers · {totalCheckedCount} active</span></button>
             <button className="hud-btn max-lg:hidden" data-active={statsTrayOpen} aria-label="Toggle data table" onClick={() => setStatsTrayOpen((v) => !v)}><BarChart3 className="h-4 w-4" /><span className="hidden xl:inline">Table</span></button>
             <button className="hud-btn" aria-label="Compare regions" onClick={() => setIsCompareOpen(true)}><ArrowLeftRight className="h-4 w-4" /><span className="hidden sm:inline">Compare</span></button>
             <button className="hud-btn" aria-label="Export PNG map card" onClick={exportMapCard}><Download className="h-4 w-4" /><span className="hidden xl:inline">PNG</span></button>
@@ -2346,7 +2421,7 @@ export function App() {
 
           {/* Ward Rural / Industrial Gap Notice Banner */}
           {boundaryLevel === 'ward' && (
-            <div className="hud-glass absolute left-2 right-2 top-[142px] z-10 flex items-start gap-2 p-2.5 text-[11px] sm:left-3 sm:right-auto sm:max-w-md lg:left-[364px] lg:top-[158px]">
+            <div className="hud-glass absolute left-2 right-2 top-[142px] z-10 flex items-start gap-2 p-2.5 text-[11px] sm:left-3 sm:right-auto sm:max-w-md lg:left-[416px] lg:top-[158px]">
               <Info className="w-4 h-4 text-teal-500 shrink-0 mt-0.5" />
               <span>
                 Showing <strong>612 digitized Urban Local Body (ULB) wards</strong> across MCD, NDMC, Delhi Cantt, MCF, MCG, GMC &amp; Sonipat MC with parent district outlines. Unfilled gaps between cities represent rural Gram Panchayats or Industrial Authorities.
@@ -2569,7 +2644,7 @@ export function App() {
           )}
 
           {/* Legend Card — offset past the drawer tray on desktop, hidden under the sheet on mobile */}
-          <div className={`hud-glass absolute z-10 hidden w-[260px] space-y-2 p-3 text-xs lg:bottom-3 lg:block ${isLayerDrawerOpen ? 'lg:left-[364px]' : 'lg:left-3'} ${statsTrayOpen ? 'lg:bottom-[240px]' : ''}`}>
+          <div className={`map-legend hud-glass absolute z-10 hidden w-[260px] space-y-2 p-3 text-xs lg:bottom-3 lg:block ${isLayerDrawerOpen ? 'lg:left-[416px]' : 'lg:left-3'} ${statsTrayOpen ? 'lg:bottom-[240px]' : ''}`}>
             <div className="flex items-center justify-between gap-3">
               <span className="font-bold">
                 {activeCustomChoropleth
@@ -2620,7 +2695,7 @@ export function App() {
           </div>
 
           {/* Bottom stats tray: filtered regions as a table (desktop tray / mobile Stats tab) */}
-          <div className={`hud-glass absolute z-20 overflow-hidden max-lg:inset-x-2 max-lg:bottom-[74px] lg:bottom-3 ${isLayerDrawerOpen ? 'lg:left-[364px]' : 'lg:left-3'} ${isInspectorOpen ? 'lg:right-[392px]' : 'lg:right-3'} ${sheetSnapClass} ${mobileTab === 'stats' ? 'max-lg:block' : 'max-lg:hidden'} ${statsTrayOpen ? 'lg:block' : 'lg:hidden'}`} role="region" aria-label="Region data table">
+          <div className={`hud-glass absolute z-20 overflow-hidden max-lg:inset-x-2 max-lg:bottom-[74px] lg:bottom-3 ${isLayerDrawerOpen ? 'lg:left-[416px]' : 'lg:left-3'} ${isInspectorOpen ? 'lg:right-[392px]' : 'lg:right-3'} ${sheetSnapClass} ${mobileTab === 'stats' ? 'max-lg:block' : 'max-lg:hidden'} ${statsTrayOpen ? 'lg:block' : 'lg:hidden'}`} role="region" aria-label="Region data table">
             <div className="flex items-center justify-between gap-2 px-3 pt-2.5">
               <span className="text-[11px] font-bold">{boundaryLevel} — {searchedRegions.length} areas · {activeMetricCfg.shortLabel} ({activeMetricCfg.unit})</span>
               <button className="hud-btn px-2 max-lg:hidden" aria-label="Close data table" onClick={() => setStatsTrayOpen(false)}><ChevronDown className="h-4 w-4" /></button>
@@ -2651,7 +2726,7 @@ export function App() {
         {/* ─── RIGHT SIDE PANEL: VERIFIED DATA & CLICKABLE SOURCE LINKS ───── */}
         <aside
           aria-label="Inspector"
-          className={`hud-glass hud-rise hud-scroll absolute z-30 flex flex-col overflow-y-auto transition-[transform,opacity] duration-200 max-lg:inset-x-2 max-lg:bottom-[74px] lg:bottom-3 lg:right-3 lg:top-[158px] lg:w-[372px] ${sheetSnapClass} ${mobileTab === 'inspect' ? '' : 'max-lg:hidden'} ${isInspectorOpen ? '' : 'lg:pointer-events-none lg:translate-x-[112%] lg:opacity-0'}`}
+          className={`mobile-sheet hud-glass hud-rise hud-scroll absolute z-30 flex flex-col overflow-y-auto transition-[transform,opacity] duration-200 max-lg:inset-x-2 max-lg:bottom-[74px] lg:bottom-3 lg:right-3 lg:top-[158px] lg:w-[372px] ${sheetSnapClass} ${mobileTab === 'inspect' ? '' : 'max-lg:hidden'} ${isInspectorOpen ? '' : 'lg:pointer-events-none lg:translate-x-[112%] lg:opacity-0'}`}
         >
           <div className="sheet-handle flex shrink-0 items-center justify-center pt-2 lg:hidden" onPointerDown={onSheetPointerDown} onPointerUp={onSheetPointerUp} role="button" aria-label="Drag to resize panel" tabIndex={0} onKeyDown={(e) => { if (e.key === 'ArrowUp') cycleSheetSnap(1); if (e.key === 'ArrowDown') cycleSheetSnap(-1); }}>
             <span className="h-1 w-10 rounded-sm" style={{ background: 'var(--glass-border-strong)' }} />
@@ -2660,7 +2735,7 @@ export function App() {
             <span className="hud-label">Inspector {selectedRegion ? `· ${selectedRegion.name}` : ''}</span>
             <div className="flex items-center gap-1">
               <button className="hud-btn px-2 lg:hidden" aria-label="Expand or collapse panel" onClick={() => cycleSheetSnap(1)}>{mobileSheetSnap === 'full' ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}</button>
-              <button className="hud-btn px-2 max-lg:hidden" aria-label="Close inspector" onClick={() => setIsInspectorOpen(false)}><X className="h-4 w-4" /></button>
+              <button className="hud-btn px-2 max-lg:hidden" aria-label="Close inspector" onClick={closeInspector}><X className="h-4 w-4" /></button>
             </div>
           </div>
           {selectedOverlayPoint ? (
@@ -3369,26 +3444,26 @@ export function App() {
 
         {/* Re-open rails when panels are collapsed (desktop) */}
         {!isLayerDrawerOpen && (
-          <button className="hud-btn hud-glass absolute left-3 top-[158px] z-30 max-lg:hidden" aria-label="Open layers drawer" onClick={() => setIsLayerDrawerOpen(true)}><PanelLeftOpen className="h-4 w-4" /> Layers</button>
+          <button className="hud-btn hud-glass absolute left-3 top-[158px] z-30 max-lg:hidden" aria-label="Open layers drawer" onClick={openLayers}><PanelLeftOpen className="h-4 w-4" /> Layers</button>
         )}
         {!isInspectorOpen && (
-          <button className="hud-btn hud-glass absolute right-3 top-[158px] z-30 max-lg:hidden" aria-label="Open inspector" onClick={() => setIsInspectorOpen(true)}><Info className="h-4 w-4" /> Inspector</button>
+          <button className="hud-btn hud-glass absolute right-3 top-[108px] z-30 max-lg:hidden" aria-label="Open inspector" onClick={openInspector}><Info className="h-4 w-4" /> Inspector</button>
         )}
       </div>
 
       {/* Mobile bottom tab bar */}
       <nav className="hud-glass hud-glass-strong absolute inset-x-2 bottom-2 z-40 grid grid-cols-4 gap-1 p-1 lg:hidden" style={{ paddingBottom: 'max(4px, env(safe-area-inset-bottom))' }} aria-label="Map panels">
-        {([{ id: 'layers', label: 'Layers', icon: Layers }, { id: 'inspect', label: 'Inspect', icon: Info }, { id: 'stats', label: 'Table', icon: BarChart3 }] as const).map((tab) => (
-          <button key={tab.id} data-active={mobileTab === tab.id} aria-pressed={mobileTab === tab.id} onClick={() => { setMobileTab(tab.id); if (mobileSheetSnap === 'peek' && tab.id !== 'layers') setMobileSheetSnap('half'); }} className="hud-btn flex-col gap-0.5 py-1 text-[10px]" style={mobileTab === tab.id ? { background: 'var(--accent)', color: 'var(--accent-ink)', borderColor: 'var(--accent)' } : undefined}><tab.icon className="h-4 w-4" />{tab.label}</button>
+        {([{ id: 'layers', label: `Layers ${totalCheckedCount}`, icon: Layers }, { id: 'inspect', label: 'Inspect', icon: Info }, { id: 'stats', label: 'Table', icon: BarChart3 }, { id: 'compare', label: 'Compare', icon: ArrowLeftRight }] as const).map((tab) => (
+          <button key={tab.id} data-active={mobileTab === tab.id} aria-label={tab.id === 'compare' ? 'Compare regions' : tab.label} aria-pressed={tab.id !== 'compare' && mobileTab === tab.id} onClick={() => { if (tab.id === 'compare') { setIsCompareOpen(true); } else { setIsInspectorOpen(tab.id === 'inspect'); setIsLayerDrawerOpen(tab.id === 'layers'); setStatsTrayOpen(tab.id === 'stats'); setMobileTab(tab.id); setMobileSheetSnap('half'); } }} className="hud-btn flex-col gap-0.5 py-1 text-[10px]" style={mobileTab === tab.id ? { background: 'var(--accent)', color: 'var(--accent-ink)', borderColor: 'var(--accent)' } : undefined}><tab.icon className="h-4 w-4" />{tab.label}</button>
         ))}
-        <button onClick={() => navigateTo('upload')} className="hud-btn flex-col gap-0.5 py-1 text-[10px]" aria-label="Upload data"><Upload className="h-4 w-4" />Upload</button>
       </nav>
 
       {/* Compare Modal */}
       <CompareModal
         isOpen={isCompareOpen}
-        onClose={() => setIsCompareOpen(false)}
+        onClose={closeCompare}
         regions={allRegions}
+        regionsReady={boundaryStatus === 'ready'}
         initialRegionA={selectedRegion}
         customLayers={customLayers}
       />

@@ -47,9 +47,12 @@ async function capture(page, name, route, viewport) {
   await page.setViewportSize(viewport);
   await page.goto(`${baseUrl}${route}`, { waitUntil: 'domcontentloaded' });
   await page.locator('#root > *').first().waitFor({ state: 'visible', timeout: 20_000 });
-  if (route === '/') {
+  if (new URL(route, baseUrl).pathname === '/') {
     await page.locator('.maplibregl-canvas').first().waitFor({ state: 'visible', timeout: 20_000 });
-    await page.waitForTimeout(1800);
+    await page.locator('[data-map-ready="true"]').waitFor({ state: 'attached', timeout: 30_000 });
+    await page.locator('[data-boundaries-ready="true"]').waitFor({ state: 'attached', timeout: 30_000 });
+    await page.locator('[data-map-idle="true"]').waitFor({ state: 'attached', timeout: 30_000 });
+    await page.waitForTimeout(1200);
   } else {
     await page.waitForTimeout(500);
   }

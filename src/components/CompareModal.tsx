@@ -13,6 +13,7 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   regions: Region[];
+  regionsReady: boolean;
   initialRegionA?: Region | null;
   customLayers?: CustomLayer[];
 }
@@ -28,32 +29,45 @@ export default function CompareModal({
   isOpen,
   onClose,
   regions,
+  regionsReady,
   initialRegionA,
   customLayers = [],
 }: Props) {
   const [tierFilter, setTierFilter] = useState<BoundaryLevel | 'all'>('all');
   const [catGroup, setCatGroup] = useState<CompareCategoryGroup>('all');
-  const [codeA, setCodeA] = useState<string>('dl-nct');
-  const [codeB, setCodeB] = useState<string>('hr-ggn');
+  const [codeA, setCodeA] = useState<string>(() => new URLSearchParams(window.location.search).get('areaA') || 'dl-nct');
+  const [codeB, setCodeB] = useState<string>(() => new URLSearchParams(window.location.search).get('areaB') || 'hr-ggn');
 
   useEffect(() => {
-    if (initialRegionA) {
-      setCodeA(initialRegionA.code);
-      const sameTierPeer = regions.find(
-        (r) => r.level === initialRegionA.level && r.code !== initialRegionA.code
-      );
-      if (sameTierPeer) setCodeB(sameTierPeer.code);
+    if (initialRegionA && regionsReady) {
+      const params = new URLSearchParams(window.location.search);
+      if (!params.has('areaA')) setCodeA(initialRegionA.code);
+      if (!params.has('areaB')) {
+        const sameTierPeer = regions.find(
+          (r) => r.level === initialRegionA.level && r.code !== initialRegionA.code
+        );
+        if (sameTierPeer) setCodeB(sameTierPeer.code);
+      }
     }
-  }, [initialRegionA, regions]);
+  }, [initialRegionA, regions, regionsReady]);
 
   const filteredPool =
     tierFilter === 'all' ? regions : regions.filter((r) => r.level === tierFilter);
 
   useEffect(() => {
-    if (!filteredPool.length) return;
+    if (!regionsReady || !filteredPool.length) return;
     if (!filteredPool.some((r) => r.code === codeA)) setCodeA(filteredPool[0].code);
     if (!filteredPool.some((r) => r.code === codeB)) setCodeB(filteredPool[Math.min(1, filteredPool.length - 1)].code);
-  }, [tierFilter, regions]);
+  }, [tierFilter, regions, regionsReady, filteredPool, codeA, codeB]);
+
+  useEffect(() => {
+    if (!isOpen || !regionsReady) return;
+    const params = new URLSearchParams(window.location.search);
+    if (codeA) params.set('areaA', codeA);
+    if (codeB) params.set('areaB', codeB);
+    const query = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+  }, [isOpen, regionsReady, codeA, codeB]);
 
   if (!isOpen) return null;
 
@@ -86,10 +100,10 @@ export default function CompareModal({
 
   return (
       <div className="compare-overlay fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="compare-shell hud-glass w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="compare-shell hud-glass w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="compare-title">
         <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
           <div>
-            <h2 className="text-base font-bold flex items-center gap-2">
+            <h2 id="compare-title" className="text-base font-bold flex items-center gap-2">
               <ArrowLeftRight className="w-5 h-5 text-sky-400" />
               Compare Regions
             </h2>
@@ -99,6 +113,7 @@ export default function CompareModal({
           </div>
           <button
             onClick={onClose}
+            aria-label="Close comparison"
             className="text-slate-400 hover:text-slate-700 dark:hover:text-white p-1 rounded-lg cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -108,7 +123,7 @@ export default function CompareModal({
         <div className="p-6 overflow-y-auto space-y-5 text-sm">
           {/* Tier Filter Pills + Swap */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+          <div className="compare-tier-controls flex items-center gap-1.5">
               <span className="text-xs text-slate-400">Filter Tier:</span>
               {(['all', 'district', 'constituency', 'assembly', 'ward'] as const).map(
                 (t) => (
@@ -129,14 +144,14 @@ export default function CompareModal({
 
             <button
               onClick={handleSwap}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 font-medium cursor-pointer"
+              className="compare-swap flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 font-medium cursor-pointer"
             >
               <ArrowLeftRight className="w-3.5 h-3.5 text-sky-400" /> Swap Area A &harr; Area B
             </button>
           </div>
 
           {/* Selectors + Elected Representative Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="compare-area-cards grid grid-cols-1 md:grid-cols-2 gap-4">
             {[
               {
                 label: 'Area A',
@@ -169,15 +184,15 @@ export default function CompareModal({
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-medium"
                   >
                     {filteredPool.map((r) => (
-                      <option key={r.code} value={r.code}>
-                        [{r.level.toUpperCase()}] {r.name} ({r.state})
-                      </option>
+                      <option key={r.code} value={r.code}>{r.name} ({r.level === 'constituency' ? 'PC' : r.level === 'assembly' ? 'AC' : r.level === 'district' ? 'DIST' : 'WARD'})</option>
                     ))}
                   </select>
                 </div>
 
                 {side.reg && (
-                  <div className="p-3 rounded-lg bg-slate-900/90 border border-slate-800 space-y-1.5 text-xs">
+                  <details className="governance-details p-3 rounded-lg bg-slate-900/90 border border-slate-800 text-xs">
+                    <summary className="cursor-pointer font-semibold">Governance &amp; Admin</summary>
+                    <div className="mt-2 space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] uppercase tracking-wider text-slate-400 flex items-center gap-1">
                         <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
@@ -215,14 +230,15 @@ export default function CompareModal({
                         </a>
                       )}
                     </div>
-                  </div>
+                    </div>
+                  </details>
                 )}
               </div>
             ))}
           </div>
 
           {/* Sector Filter Tabs */}
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800 pb-2.5">
+          <div className="sector-filter-tabs flex flex-wrap items-center gap-1.5 border-b border-slate-800 pb-2.5">
             {(
               [
                 { id: 'all', label: `All Verified Metrics (${ALL_METRIC_KEYS.length})` },
@@ -262,17 +278,20 @@ export default function CompareModal({
                 const pctB = Math.round((safeB / maxVal) * 100);
                 const deltaPct =
                   valA !== null && valB !== null && valB !== 0 ? (((valA - valB) / valB) * 100).toFixed(1) : null;
+                const aIsBetter =
+                  valA === null || valB === null || valA === valB || cfg.polarity === 'neutral'
+                    ? null
+                    : cfg.polarity === 'higher_better'
+                      ? valA > valB
+                      : valA < valB;
 
                 return (
                   <div
                     key={key}
                     className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5"
                   >
-                    <div className="flex items-center justify-between text-xs tabular-nums">
-                      <span className="font-semibold text-emerald-400 font-mono">
-                        {valA === null ? '—' : `${valA.toLocaleString('en-IN', { maximumFractionDigits: 1 })} ${cfg.unit}`}
-                      </span>
-                      <div className="flex flex-wrap items-center justify-center gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <a
                           href={cfg.sourceUrl}
                           target="_blank"
@@ -293,11 +312,16 @@ export default function CompareModal({
                             Catalog <ExternalLink className="w-2.5 h-2.5" />
                           </a>
                         )}
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-400">
-                          {deltaPct === null ? 'Δ unavailable' : `${Number(deltaPct) > 0 ? '+' : ''}${deltaPct}% Δ`}
+                        <span className={`compare-delta ${aIsBetter === null ? 'is-neutral' : aIsBetter ? 'is-better' : 'is-worse'}`}>
+                          {deltaPct === null ? '↔ Δ unavailable' : `${aIsBetter ? '▲' : aIsBetter === false ? '▼' : '↔'} ${Number(deltaPct) > 0 ? '+' : ''}${deltaPct}% Δ`}
                         </span>
                       </div>
-                      <span className="font-semibold text-sky-400 font-mono">
+                    </div>
+                    <div className="flex items-center justify-between gap-3 text-xs tabular-nums">
+                      <span className="whitespace-nowrap font-semibold text-emerald-400 font-mono">
+                        {valA === null ? '—' : `${valA.toLocaleString('en-IN', { maximumFractionDigits: 1 })} ${cfg.unit}`}
+                      </span>
+                      <span className="whitespace-nowrap font-semibold text-sky-400 font-mono">
                         {valB === null ? '—' : `${valB.toLocaleString('en-IN', { maximumFractionDigits: 1 })} ${cfg.unit}`}
                       </span>
                     </div>
