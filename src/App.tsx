@@ -242,7 +242,9 @@ export function App() {
   const [activeOverlayIds, setActiveOverlayIds] = useState<string[]>([]);
   const [overlayOpacities, setOverlayOpacities] = useState<Record<string, number>>({});
 
-  const [showAqiLayer, setShowAqiLayer] = useState<boolean>(true);
+  const [showAqiLayer, setShowAqiLayer] = useState<boolean>(() =>
+    selectedMetrics.includes('aqi_pm25')
+  );
   const [aqiDisplayMode, setAqiDisplayMode] = useState<AqiDisplayMode>('both');
 
   // Left Panel Search & Category Filter
@@ -683,6 +685,8 @@ export function App() {
       const params = new URLSearchParams(window.location.search);
       const focusParam = params.get('focus');
       const hasValidFocusParam = Boolean(focusParam && FOCUS_NCR_HUBS.some((hub) => hub.key === focusParam));
+      const hasUrlRegion = Boolean(params.get('region'));
+      const hasUrlTier = Boolean(params.get('tier'));
       const hasUrlCenter = Boolean(params.get('center'));
       const saved = JSON.parse(localStorage.getItem('indiadata_manual_location') || 'null');
       const effectiveHub = hasValidFocusParam
@@ -696,7 +700,7 @@ export function App() {
         updateLocationSource('manual');
         setFocusHub(effectiveHub);
       }
-      if (saved?.kind === 'region') {
+      if (saved?.kind === 'region' && !hasUrlRegion && !hasUrlTier) {
         updateLocationSource('manual');
         const region = allRegions.find((r) => r.code === saved.regionCode);
         if (region) {
@@ -706,7 +710,7 @@ export function App() {
             mapRef.current.jumpTo({ center: region.center, zoom: region.level === 'district' ? 10.3 : 11.4 });
           }
         }
-      } else if (saved?.kind === 'coords' && Number.isFinite(saved.lat) && Number.isFinite(saved.lon)) {
+      } else if (saved?.kind === 'coords' && !hasUrlRegion && !hasUrlTier && Number.isFinite(saved.lat) && Number.isFinite(saved.lon)) {
         updateLocationSource('manual');
         const point: [number, number] = [saved.lon, saved.lat];
         setManualCoordinate(point);
@@ -725,7 +729,9 @@ export function App() {
           if (dist) {
             setDetectedDistrictCode(dist.code);
             setDetectedDistrictName(dist.name);
-            setSelectedRegion(dist);
+            if (!hasUrlRegion && !hasUrlTier && !requestedRegionCodeRef.current) {
+              setSelectedRegion(dist);
+            }
           }
         }
         if (hubCfg && !hasUrlCenter && mapRef.current) {
@@ -1799,7 +1805,16 @@ export function App() {
       const region = pick.region;
       setBoundaryLevel(region.level);
       setSelectedRegion(region);
-      const district = region.level === 'district' ? region : regionsByTier.district.find((d) => d.name === (region.district_name || region.parent_region) || d.code === region.code);
+      const district =
+        region.level === 'district'
+          ? region
+          : regionsByTier.district.find(
+              (d) =>
+                d.name === region.parent_region ||
+                d.name.toLowerCase() === region.district_name?.toLowerCase() ||
+                d.name === region.state ||
+                d.code === region.code
+            );
       if (district) {
         setDetectedDistrictCode(district.code);
         setDetectedDistrictName(district.name);
@@ -2100,11 +2115,58 @@ export function App() {
       opportunity: ['pupil_teacher_ratio', 'literacy_rate', 'population_density'],
       safety: ['crime_rate_per_lakh', 'sex_ratio', 'population_density'],
     };
+    const nextMetrics = presets[lens] || presets.balanced;
     setActiveLens(lens);
-    setSelectedMetrics(presets[lens] || presets.balanced);
-    setActiveMetric((presets[lens] || presets.balanced)[0]);
+    setSelectedMetrics(nextMetrics);
+    setShowAqiLayer(nextMetrics.includes('aqi_pm25'));
+    setActiveMetric(nextMetrics[0]);
     setActiveCustomChoroplethId(null);
   };
+  const handleSelectBoundaryLevel = (nextLevel: BoundaryLevel) => {
+    setBoundaryLevel(nextLevel);
+    const pool = regionsByTier[nextLevel] || [];
+    if (focusHub === 'all') {
+      if (pool[0]) setSelectedRegion(pool[0]);
+      return;
+    }
+    const targetCode = focusHub === 'current' ? detectedDistrictCode : focusHub;
+    const hubCfg = FOCUS_NCR_HUBS.find((h) => h.regionCode === targetCode);
+    const parentName = hubCfg?.parentMatch || detectedDistrictName;
+    const match = pool.find((r) =>
+      r.level === 'district'
+        ? r.code === targetCode
+        : r.parent_region === parentName ||
+          r.state === parentName ||
+          r.district_name?.toLowerCase() === parentName.toLowerCase()
+    );
+    if (match) setSelectedRegion(match);
+    else if (pool[0]) setSelectedRegion(pool[0]);
+  };
+  const legendStops: [number, string][] = (() => {
+    if (activeCustomChoropleth && activeCustomChoropleth.choroplethByDate) {
+      const dateKey =
+        activeCustomChoropleth.activeDate ||
+        activeCustomChoropleth.availableDates?.[0] ||
+        'Latest';
+      const vals = Object.values(
+        activeCustomChoropleth.choroplethByDate[dateKey] || {}
+      ).filter((v) => Number.isFinite(v));
+      if (vals.length > 0) {
+        const minV = Math.min(...vals);
+        const maxV = Math.max(...vals, minV + 1);
+        const span = maxV - minV;
+        const fmt = (n: number) => (Number.isInteger(n) ? n : Number(n.toFixed(1)));
+        return [
+          [fmt(minV), VIRIDIS_TEAL_AMBER[0]],
+          [fmt(minV + span * 0.25), VIRIDIS_TEAL_AMBER[1]],
+          [fmt(minV + span * 0.5), VIRIDIS_TEAL_AMBER[2]],
+          [fmt(minV + span * 0.75), VIRIDIS_TEAL_AMBER[3]],
+          [fmt(maxV), VIRIDIS_TEAL_AMBER[4]],
+        ];
+      }
+    }
+    return activeMetricCfg.stops;
+  })();
   const exportMapCard = () => {
     const canvas = document.createElement('canvas');
     canvas.width = 1600;
@@ -2195,7 +2257,7 @@ export function App() {
           </button>
           <div className="hud-seg seg-desktop mx-auto max-w-full overflow-x-auto hud-scroll" role="tablist" aria-label="Boundary level">
             {([{ id: 'district', label: 'Districts 7' }, { id: 'constituency', label: 'Lok Sabha 14' }, { id: 'assembly', label: 'Assemblies 107' }, { id: 'ward', label: 'Wards 612' }] as const).map((t) => (
-              <button key={t.id} data-active={boundaryLevel === t.id} aria-pressed={boundaryLevel === t.id} onClick={() => { setBoundaryLevel(t.id); const first = regionsByTier[t.id]?.[0]; if (first) setSelectedRegion(first); }}>{t.label}</button>
+              <button key={t.id} data-active={boundaryLevel === t.id} aria-pressed={boundaryLevel === t.id} onClick={() => handleSelectBoundaryLevel(t.id)}>{t.label}</button>
             ))}
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1 lg:gap-1.5">
@@ -2220,7 +2282,7 @@ export function App() {
           <div className={`map-search-row mt-2 flex gap-2 max-lg:flex-col max-lg:items-stretch lg:items-center ${isMobileHudMinimized ? 'max-lg:hidden' : ''}`}>
           <div className="hud-seg seg-mobile overflow-x-auto hud-scroll" aria-label="Boundary level">
             {([{ id: 'district', label: 'Districts' }, { id: 'constituency', label: 'Lok Sabha' }, { id: 'assembly', label: 'Assemblies' }, { id: 'ward', label: 'Wards' }] as const).map((t) => (
-              <button key={t.id} data-active={boundaryLevel === t.id} onClick={() => { setBoundaryLevel(t.id); const first = regionsByTier[t.id]?.[0]; if (first) setSelectedRegion(first); }}>{t.label}</button>
+              <button key={t.id} data-active={boundaryLevel === t.id} onClick={() => handleSelectBoundaryLevel(t.id)}>{t.label}</button>
             ))}
           </div>
           <div className="relative min-w-0 flex-1">
@@ -2824,7 +2886,7 @@ export function App() {
                   : 'bg-white/95 border-amber-500 text-slate-900'
               }`}
               style={{
-                left: Math.min(hoveredStation.x + 14, window.innerWidth - 650),
+                left: Math.max(8, Math.min(hoveredStation.x + 14, window.innerWidth - 288)),
                 top: Math.max(12, hoveredStation.y - 20),
               }}
             >
@@ -2879,7 +2941,7 @@ export function App() {
                   : 'bg-white/95 border-sky-500 text-slate-900'
               }`}
               style={{
-                left: Math.min(hoveredOverlayPoint.x + 14, window.innerWidth - 680),
+                left: Math.max(8, Math.min(hoveredOverlayPoint.x + 14, window.innerWidth - 320)),
                 top: Math.max(12, hoveredOverlayPoint.y - 20),
               }}
             >
@@ -2930,7 +2992,7 @@ export function App() {
               </span>
             </div>
             <div className="flex items-center gap-1">
-              {activeMetricCfg.stops.map(([val, col], idx) => (
+              {legendStops.map(([val, col], idx) => (
                 <div key={idx} className="flex-1 text-center">
                   <div
                     className="h-2.5 w-full rounded-sm mb-1"

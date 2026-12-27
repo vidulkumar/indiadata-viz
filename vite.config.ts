@@ -132,6 +132,12 @@ function localSqliteApiPlugin(): Plugin {
         ) {
           const raw = await readBody(req);
           const body = JSON.parse(raw || '{}');
+          const rawUrl = String(body.source_url || '').trim();
+          if (!/^https?:\/\/[^\s<>"]+$/i.test(rawUrl)) {
+            return sendJson(res, 400, {
+              error: 'A valid official https:// source URL is required.',
+            });
+          }
           const slug = String(body.slug || `comm-${Date.now()}`).slice(0, 120);
           const isLive = body.source_mode === 'live';
           const liveConfig = isLive ? sanitizeLiveConfig(body.live_config) : null;

@@ -551,9 +551,19 @@ export function getBoundariesFromLocalDb(db, level) {
     .prepare('SELECT * FROM boundary_features WHERE level = ? ORDER BY code ASC')
     .all(level);
 
-  return rows.map((row) => ({
+  return rows.map((row) => {
+    let extraProps = {};
+    if (row.properties_json) {
+      try {
+        extraProps = JSON.parse(row.properties_json) || {};
+      } catch {
+        extraProps = {};
+      }
+    }
+    return {
     type: 'Feature',
     properties: {
+      ...extraProps,
       code: row.code,
       name: row.name,
       state: row.state,
@@ -612,7 +622,8 @@ export function getBoundariesFromLocalDb(db, level) {
       center: row.center_json ? JSON.parse(row.center_json) : [77.21, 28.56],
     },
     geometry: JSON.parse(row.geojson_json),
-  }));
+  };
+  });
 }
 
 export function getSpatialLayersFromLocalDb(db) {

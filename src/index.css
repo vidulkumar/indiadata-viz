@@ -170,8 +170,10 @@ input[type="range"] { accent-color: var(--accent); }
 
 /* Display utilities must win over component classes at every breakpoint */
 .hidden { display: none !important; }
+@media (min-width: 640px) { .sm\:inline { display: inline !important; } .sm\:hidden { display: none !important; } }
 @media (max-width: 1023.5px) { .max-lg\:hidden { display: none !important; } .max-lg\:block { display: block !important; } }
-@media (min-width: 1024px) { .lg\:hidden { display: none !important; } .lg\:block { display: block !important; } .lg\:flex { display: flex !important; } }
+@media (min-width: 1024px) { .lg\:hidden { display: none !important; } .lg\:block { display: block !important; } .lg\:flex { display: flex !important; } .lg\:inline { display: inline !important; } }
+@media (min-width: 1280px) { .xl\:inline { display: inline !important; } }
 @media (min-width: 768px) { .md\:hidden { display: none !important; } }
 @media (max-width: 767.5px) { .max-md\:hidden { display: none !important; } }
 .seg-desktop { display: none; }
