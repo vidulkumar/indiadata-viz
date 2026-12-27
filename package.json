@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.2.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "node scripts/seed-local-db.mjs && vite",
     "build": "tsc -b && vite build",
@@ -10,6 +13,7 @@
     "preview:screenshots": "node scripts/capture-preview.mjs",
     "db:seed": "node scripts/seed-local-db.mjs",
     "verify": "node scripts/verify-local.mjs && npm run build",
+    "test:functional": "node scripts/functional-tests.mjs",
     "sync:boundaries": "node scripts/sync-boundaries.mjs",
     "seed:supabase": "node scripts/seed-supabase.mjs"
   },
