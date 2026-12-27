@@ -291,6 +291,7 @@ export function App() {
   const [statsTrayOpen, setStatsTrayOpen] = useState<boolean>(false);
   const [mobileSheetSnap, setMobileSheetSnap] = useState<'peek' | 'half' | 'full'>('peek');
   const [mobileTab, setMobileTab] = useState<'layers' | 'inspect' | 'stats'>('layers');
+  const [isMobileHudMinimized, setIsMobileHudMinimized] = useState<boolean>(false);
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches
   );
@@ -2079,7 +2080,7 @@ export function App() {
   };
   const sheetSnapClass =
     mobileSheetSnap === 'peek'
-       ? 'max-lg:h-[76px]'
+       ? 'max-lg:h-[62px]'
       : mobileSheetSnap === 'half'
         ? 'max-lg:h-[44dvh]'
         : 'max-lg:h-[88dvh]';
@@ -2167,8 +2168,8 @@ export function App() {
     >
       {/* ─── FLOATING COMMAND HUD: brand, tier, search, actions ─────────────── */}
       <header ref={hudHeaderRef} className="hud-glass hud-glass-strong mobile-command absolute left-2 right-2 top-2 z-40 px-2.5 py-2 sm:left-3 sm:right-3 sm:top-3">
-        <div className="flex items-center gap-2">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="flex items-center gap-1.5 lg:gap-2">
+          <div className="flex shrink-0 items-center gap-2 lg:min-w-0">
             <div className="hud-chip flex h-8 w-8 shrink-0 items-center justify-center" style={{ color: 'var(--accent)' }}>
               <MapIcon className="h-4 w-4" />
             </div>
@@ -2180,21 +2181,43 @@ export function App() {
               <p className="hidden truncate text-[9px] lg:block" style={{ color: 'var(--ink-3)' }}>ISFR 2023 · CPCB · CGWB · NFHS-5 · UDISE+ · NCRB · DMRC</p>
             </div>
           </div>
+          <button
+            type="button"
+            className="location-selector-mobile hud-btn min-w-0 flex-1 justify-start gap-1 px-2 text-[11px] lg:hidden"
+            title={`Location: ${focusHub === 'all' ? 'All NCR' : selectedRegion?.name || detectedDistrictName}${locationSource === 'manual' ? ' (Manual)' : locationSource === 'gps' ? ' (GPS)' : ''}`}
+            aria-label="Choose map location"
+            onClick={(event) => { locationModalTriggerRef.current = event.currentTarget; setIsLocationOpen(true); }}
+          >
+            <LocateFixed className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 truncate">{focusHub === 'all' ? 'All NCR' : selectedRegion?.name || detectedDistrictName}</span>
+            {locationSource === 'manual' && <span className="location-badge-mobile shrink-0 rounded px-1 py-0.5 text-[9px] font-bold uppercase tracking-wide" style={{ background: 'var(--accent-dim)', color: 'var(--accent)' }}>Manual</span>}
+            {locationSource === 'gps' && <span className="location-badge-mobile shrink-0 rounded px-1 py-0.5 text-[9px] font-bold uppercase tracking-wide" style={{ background: 'var(--accent-dim)', color: 'var(--accent)' }}>GPS</span>}
+          </button>
           <div className="hud-seg seg-desktop mx-auto max-w-full overflow-x-auto hud-scroll" role="tablist" aria-label="Boundary level">
             {([{ id: 'district', label: 'Districts 7' }, { id: 'constituency', label: 'Lok Sabha 14' }, { id: 'assembly', label: 'Assemblies 107' }, { id: 'ward', label: 'Wards 612' }] as const).map((t) => (
               <button key={t.id} data-active={boundaryLevel === t.id} aria-pressed={boundaryLevel === t.id} onClick={() => { setBoundaryLevel(t.id); const first = regionsByTier[t.id]?.[0]; if (first) setSelectedRegion(first); }}>{t.label}</button>
             ))}
           </div>
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1 lg:gap-1.5">
             <button className="hud-btn max-lg:hidden" data-active={isLayerDrawerOpen} aria-label="Toggle layers drawer" title="Toggle layers drawer" onClick={openLayers}>{isLayerDrawerOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}<span className="hidden xl:inline">Layers · {totalCheckedCount} active</span></button>
             <button className="hud-btn max-lg:hidden" data-active={statsTrayOpen} aria-label="Toggle data table" title="Toggle data table" onClick={() => setStatsTrayOpen((v) => !v)}><BarChart3 className="h-4 w-4" /><span className="hidden xl:inline">Table</span></button>
             <button className="hud-btn" title="Compare regions" aria-label="Compare regions" onClick={() => setIsCompareOpen(true)}><ArrowLeftRight className="h-4 w-4" /><span className="hidden sm:inline">Compare</span></button>
             <button className="hud-btn" title="Export PNG map card" aria-label="Export PNG map card" onClick={exportMapCard}><Download className="h-4 w-4" /><span className="hidden xl:inline">PNG</span></button>
             <button className="hud-btn hud-btn-accent" title="Upload data" aria-label="Upload data" onClick={() => navigateTo('upload')}><Upload className="h-4 w-4" /><span className="hidden sm:inline">Upload</span></button>
             <button className="hud-btn px-2" title="Toggle dark or light basemap" aria-label="Toggle dark or light basemap" onClick={() => setIsDarkMode((d) => !d)}>{isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
+            <button
+              type="button"
+              className="hud-btn px-2 lg:hidden"
+              aria-label={isMobileHudMinimized ? 'Expand map filters' : 'Minimize map filters'}
+              aria-expanded={!isMobileHudMinimized}
+              title={isMobileHudMinimized ? 'Show tiers, search & lenses' : 'Minimize filters for more map space'}
+              onClick={() => setIsMobileHudMinimized((m) => !m)}
+            >
+              {isMobileHudMinimized ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+            </button>
           </div>
         </div>
-          <div className="map-search-row mt-2 flex gap-2 max-lg:flex-col max-lg:items-stretch lg:items-center">
+          <div className={`map-search-row mt-2 flex gap-2 max-lg:flex-col max-lg:items-stretch lg:items-center ${isMobileHudMinimized ? 'max-lg:hidden' : ''}`}>
           <div className="hud-seg seg-mobile overflow-x-auto hud-scroll" aria-label="Boundary level">
             {([{ id: 'district', label: 'Districts' }, { id: 'constituency', label: 'Lok Sabha' }, { id: 'assembly', label: 'Assemblies' }, { id: 'ward', label: 'Wards' }] as const).map((t) => (
               <button key={t.id} data-active={boundaryLevel === t.id} onClick={() => { setBoundaryLevel(t.id); const first = regionsByTier[t.id]?.[0]; if (first) setSelectedRegion(first); }}>{t.label}</button>
@@ -2205,7 +2228,7 @@ export function App() {
             <input aria-label="Search regions or representatives" type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder={`Search ${boundaryLevel}, MP or MLA…`} className="hud-input h-9 w-full pl-8 pr-8 text-[12px]" />
             {searchQuery && <button aria-label="Clear search" onClick={() => setSearchQuery('')} className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center" style={{ color: 'var(--ink-3)' }}><X className="h-3.5 w-3.5" /></button>}
           </div>
-          <button type="button" className="location-selector hud-btn shrink-0 px-2 gap-1" title={`Location: ${focusHub === 'all' ? 'All NCR' : selectedRegion?.name || detectedDistrictName}${locationSource === 'manual' ? ' (Manual)' : locationSource === 'gps' ? ' (GPS)' : ''}`} aria-label="Choose map location" onClick={(event) => { locationModalTriggerRef.current = event.currentTarget; setIsLocationOpen(true); }}>
+          <button type="button" className="location-selector hud-btn shrink-0 px-2 gap-1 max-lg:hidden" title={`Location: ${focusHub === 'all' ? 'All NCR' : selectedRegion?.name || detectedDistrictName}${locationSource === 'manual' ? ' (Manual)' : locationSource === 'gps' ? ' (GPS)' : ''}`} aria-label="Choose map location" onClick={(event) => { locationModalTriggerRef.current = event.currentTarget; setIsLocationOpen(true); }}>
             <LocateFixed className="h-4 w-4 shrink-0" />
             <span className="max-w-[88px] truncate text-[11px] md:max-w-32">{focusHub === 'all' ? 'All NCR' : selectedRegion?.name || detectedDistrictName}</span>
             {locationSource === 'manual' && <span className="hidden sm:inline rounded px-1 py-0.5 text-[9px] font-bold uppercase tracking-wide" style={{ background: 'var(--accent-dim)', color: 'var(--accent)' }}>Manual</span>}
@@ -2220,7 +2243,7 @@ export function App() {
             return <button key={hub.key} data-active={focusHub === hub.key} onClick={() => handleSelectFocusHub(hub.key)} className="hud-btn shrink-0 px-2 text-[11px]" style={focusHub === hub.key ? { background: 'var(--accent-dim)', color: 'var(--accent)', borderColor: 'var(--accent)' } : undefined}>{label}</button>;
           })}
         </div>
-        <div className="mt-1.5 flex items-center gap-1 overflow-x-auto pb-0.5 hud-scroll" aria-label="Civic lenses">
+        <div className={`mt-1.5 flex items-center gap-1 overflow-x-auto pb-0.5 hud-scroll ${isMobileHudMinimized ? 'max-lg:hidden' : ''}`} aria-label="Civic lenses">
           <span className="shrink-0 text-[10px] font-semibold" style={{ color: 'var(--ink-3)' }}>Lens</span>
           {[
             ['balanced', 'Balanced'],
@@ -2250,10 +2273,10 @@ export function App() {
           className={`hud-glass hud-rise mobile-sheet absolute z-30 flex flex-col overflow-hidden transition-[transform,opacity] duration-200 max-lg:inset-x-2 max-lg:bottom-[70px] lg:bottom-3 lg:left-3 lg:top-[158px] lg:w-[348px] ${sheetSnapClass} ${mobileSheetSnap === 'peek' ? 'mobile-sheet-peek' : ''} ${mobileTab === 'layers' ? '' : 'max-lg:hidden'} ${isLayerDrawerOpen ? '' : 'lg:pointer-events-none lg:-translate-x-[112%] lg:opacity-0'}`}
           style={{ borderRadius: 'var(--radius-panel)' }}
         >
-          <div className="sheet-handle flex shrink-0 items-center justify-center pt-2 lg:hidden" onPointerDown={onSheetPointerDown} onPointerUp={onSheetPointerUp} role="button" aria-label="Drag to resize panel" tabIndex={0} onKeyDown={(e) => { if (e.key === 'ArrowUp') cycleSheetSnap(1); if (e.key === 'ArrowDown') cycleSheetSnap(-1); }}>
+          <div className="sheet-handle flex shrink-0 items-center justify-center lg:hidden" onPointerDown={onSheetPointerDown} onPointerUp={onSheetPointerUp} role="button" aria-label="Drag to resize panel" tabIndex={0} onKeyDown={(e) => { if (e.key === 'ArrowUp') cycleSheetSnap(1); if (e.key === 'ArrowDown') cycleSheetSnap(-1); }}>
             <span className="h-1 w-10 rounded-sm" style={{ background: 'var(--glass-border-strong)' }} />
           </div>
-          <button type="button" className="mobile-peek-summary mx-3 mt-2 hidden items-center justify-between gap-3 border-t px-1 pt-2 text-left text-xs lg:hidden" style={{ borderColor: 'var(--glass-border)' }} onClick={() => setMobileSheetSnap('half')}>
+          <button type="button" className="mobile-peek-summary mx-3 hidden items-center justify-between gap-3 px-1 text-left text-xs lg:hidden" style={{ borderColor: 'var(--glass-border)' }} onClick={() => setMobileSheetSnap('half')}>
             <span className="flex min-w-0 items-center gap-2">
               <Layers className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
               <span className="truncate font-semibold">Layers</span>
@@ -2262,7 +2285,7 @@ export function App() {
           </button>
           {/* Left Panel Sticky Header: Title + Search + Category Filter Pills */}
           <div
-            className={`space-y-3 p-3.5 shrink-0 ${isDarkMode ? '' : ''}`}
+            className="layer-sheet-header space-y-1.5 p-2.5 lg:space-y-2.5 lg:p-3.5 shrink-0"
             style={{ borderBottom: '1px solid var(--glass-border)' }}
           >
             <div className="flex items-center justify-between">
@@ -2292,7 +2315,7 @@ export function App() {
                 value={layerSearchQuery}
                 onChange={(e) => setLayerSearchQuery(e.target.value)}
                 placeholder="Search CGWB, Hospitals, Metro, Crime, UDISE+…"
-                className={`w-full pl-8 pr-7 py-2 rounded-xl text-xs border transition-colors ${
+                className={`w-full pl-8 pr-7 py-1.5 lg:py-2 rounded-xl text-xs border transition-colors ${
                   isDarkMode
                     ? 'bg-slate-950 border-slate-800 text-slate-100 focus:border-teal-500/60'
                     : 'bg-white border-slate-300 text-slate-900 focus:border-teal-600'
@@ -2302,7 +2325,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setLayerSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
+                  className="layer-search-clear absolute right-2 top-1/2 -translate-y-1/2 flex items-center justify-center text-slate-400 hover:text-slate-200 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -2310,7 +2333,7 @@ export function App() {
             </div>
 
             {/* Filter by Sector / Archetype Pills */}
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="layer-category-strip flex flex-nowrap items-center gap-1.5 overflow-x-auto hud-scroll pb-0.5">
               <Filter className="w-3 h-3 text-slate-400 shrink-0 mr-0.5" />
               {(
                 [
@@ -2326,7 +2349,7 @@ export function App() {
                   key={cat.id}
                   type="button"
                   onClick={() => setLayerCategoryFilter(cat.id)}
-                  className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  className={`shrink-0 px-2 py-0.5 rounded-lg text-[10px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                     layerCategoryFilter === cat.id
                       ? 'bg-teal-500 text-slate-950'
                       : isDarkMode
@@ -2950,7 +2973,7 @@ export function App() {
 
           {/* Bottom stats tray: filtered regions as a table (desktop tray / mobile Stats tab) */}
           <div className={`hud-glass absolute z-20 overflow-hidden max-lg:inset-x-2 max-lg:bottom-[74px] lg:bottom-3 ${isLayerDrawerOpen ? 'lg:left-[416px]' : 'lg:left-3'} ${isInspectorOpen ? 'lg:right-[392px]' : 'lg:right-3'} ${sheetSnapClass} ${mobileTab === 'stats' && statsTrayOpen ? 'max-lg:block' : 'max-lg:hidden'} ${statsTrayOpen ? 'lg:block' : 'lg:hidden'}`} role="region" aria-label="Region data table" aria-hidden={!statsTrayOpen || (!isDesktopViewport && mobileTab !== 'stats')} inert={!statsTrayOpen || (!isDesktopViewport && mobileTab !== 'stats')}>
-            <div className="sheet-handle flex min-h-11 items-center justify-center lg:hidden" onPointerDown={onSheetPointerDown} onPointerUp={onSheetPointerUp} role="button" aria-label="Drag to resize table" tabIndex={0} onKeyDown={(e) => { if (e.key === 'ArrowUp') cycleSheetSnap(1); if (e.key === 'ArrowDown') cycleSheetSnap(-1); }}><span className="h-1 w-10 rounded-sm" style={{ background: 'var(--glass-border-strong)' }} /></div>
+            <div className="sheet-handle flex items-center justify-center lg:hidden" onPointerDown={onSheetPointerDown} onPointerUp={onSheetPointerUp} role="button" aria-label="Drag to resize table" tabIndex={0} onKeyDown={(e) => { if (e.key === 'ArrowUp') cycleSheetSnap(1); if (e.key === 'ArrowDown') cycleSheetSnap(-1); }}><span className="h-1 w-10 rounded-sm" style={{ background: 'var(--glass-border-strong)' }} /></div>
             <div className="flex items-center justify-between gap-2 px-3 pt-2.5">
               <span className="text-[11px] font-bold">{boundaryLevel} — {searchedRegions.length} {searchedRegions.length === 1 ? 'area' : 'areas'} · {activeMetricCfg.shortLabel} ({activeMetricCfg.unit})</span>
               <button className="hud-btn hud-drawer-close px-2" aria-label="Close data table" title="Close data table" onClick={() => { setStatsTrayOpen(false); setMobileSheetSnap('peek'); setMobileTab('layers'); }}><X className="h-4 w-4" /></button>
@@ -2985,7 +3008,7 @@ export function App() {
           inert={(isDesktopViewport && !isInspectorOpen) || (!isDesktopViewport && (mobileTab !== 'inspect' || mobileSheetSnap === 'peek'))}
           className={`mobile-sheet hud-glass hud-rise hud-scroll absolute z-30 flex flex-col overflow-y-auto transition-[transform,opacity] duration-200 max-lg:inset-x-2 max-lg:bottom-[74px] lg:bottom-3 lg:right-3 lg:top-[158px] lg:w-[372px] ${sheetSnapClass} ${mobileTab === 'inspect' ? '' : 'max-lg:hidden'} ${isInspectorOpen ? '' : 'lg:pointer-events-none lg:translate-x-[112%] lg:opacity-0'}`}
         >
-          <div className="sheet-handle flex shrink-0 items-center justify-center pt-2 lg:hidden" onPointerDown={onSheetPointerDown} onPointerUp={onSheetPointerUp} role="button" aria-label="Drag to resize panel" tabIndex={0} onKeyDown={(e) => { if (e.key === 'ArrowUp') cycleSheetSnap(1); if (e.key === 'ArrowDown') cycleSheetSnap(-1); }}>
+          <div className="sheet-handle flex shrink-0 items-center justify-center lg:hidden" onPointerDown={onSheetPointerDown} onPointerUp={onSheetPointerUp} role="button" aria-label="Drag to resize panel" tabIndex={0} onKeyDown={(e) => { if (e.key === 'ArrowUp') cycleSheetSnap(1); if (e.key === 'ArrowDown') cycleSheetSnap(-1); }}>
             <span className="h-1 w-10 rounded-sm" style={{ background: 'var(--glass-border-strong)' }} />
           </div>
           <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-2 px-3 py-2" style={{ background: 'var(--glass-bg-strong)', borderBottom: '1px solid var(--glass-border)' }}>
