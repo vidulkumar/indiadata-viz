@@ -36,7 +36,7 @@ interface UploadDataPageProps {
   onPublishLayer: (layer: CustomLayer) => Promise<void>;
 }
 
-type SourceTab = 'csv' | 'excel' | 'json' | 'api' | 'catalog';
+type SourceTab = 'csv' | 'json' | 'api' | 'catalog';
 
 interface LiveSourceRef {
   portal: 'data.gov.in' | 'ckan';
@@ -63,40 +63,76 @@ interface CkanPackage {
 const PREVIEW_ROWS = 200;
 const FULL_ROWS = 5000;
 
-function parseCsvLine(line: string): string[] {
-  const result: string[] = [];
-  let cur = '';
+const CSV_NUMBER_RE = /^-?(\d+|\d{1,3}(,\d{3})+|\d{1,2}(,\d{2})+,\d{3})(\.\d+)?$/;
+
+function parseCsvRows(text: string): string[][] {
+  const cleaned = text.replace(/^\uFEFF/, '');
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
   let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      inQuotes = !inQuotes;
-    } else if (ch === ',' && !inQuotes) {
-      result.push(cur.trim());
-      cur = '';
+
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (cleaned[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r') {
+      if (cleaned[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
     } else {
-      cur += ch;
+      cell += ch;
     }
   }
-  result.push(cur.trim());
-  return result;
+  row.push(cell);
+  rows.push(row);
+
+  return rows.filter((r) => r.some((c) => c.trim() !== ''));
 }
 
 function parseCsvText(text: string): Array<Record<string, unknown>> {
-  const lines = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  if (lines.length < 2) return [];
-  const headers = parseCsvLine(lines[0]).map((h) => sanitizeText(h, 80));
-  return lines.slice(1).map((line) => {
-    const vals = parseCsvLine(line);
+  const rawRows = parseCsvRows(text);
+  if (rawRows.length < 2) return [];
+  const seenHeaders = new Map<string, number>();
+  const headers = rawRows[0].map((h) => {
+    const clean = sanitizeText(h, 80);
+    if (!clean) return '';
+    const count = (seenHeaders.get(clean) || 0) + 1;
+    seenHeaders.set(clean, count);
+    return count === 1 ? clean : `${clean} (${count})`;
+  });
+  return rawRows.slice(1).map((vals) => {
     const row: Record<string, unknown> = {};
     headers.forEach((h, i) => {
       if (!h) return;
       const raw = vals[i] ?? '';
-      const num = Number(String(raw).replace(/,/g, ''));
-      row[h] = raw !== '' && !Number.isNaN(num) ? num : sanitizeText(raw, 200);
+      const trimmed = raw.trim();
+      if (trimmed !== '' && CSV_NUMBER_RE.test(trimmed)) {
+        row[h] = Number(trimmed.replace(/,/g, ''));
+      } else {
+        row[h] = sanitizeText(raw, 200);
+      }
     });
     return row;
   });
@@ -229,7 +265,8 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
     setNameOverrides({});
 
     try {
-      if (file.name.endsWith('.csv') || file.name.endsWith('.txt')) {
+      const lowerName = file.name.toLowerCase();
+      if (lowerName.endsWith('.csv') || lowerName.endsWith('.txt')) {
         const text = await file.text();
         const parsed = parseCsvText(text);
         if (parsed.length === 0) {
@@ -238,7 +275,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
         }
         setRows(parsed);
         autoDetectColumns(parsed);
-      } else if (file.name.endsWith('.json') || file.name.endsWith('.geojson')) {
+      } else if (lowerName.endsWith('.json') || lowerName.endsWith('.geojson')) {
         const text = await file.text();
         const json = JSON.parse(text);
         const extracted: Array<Record<string, unknown>> = Array.isArray(json)
@@ -380,12 +417,14 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
       const rawArea = String(r[areaColumn] ?? '');
       const matchedRegion = matchRegion(rawArea, stateHints?.[idx], tierRegions, nameOverrides);
       if (matchedRegion) matchedCount++;
-      const numVal = Number(String(r[valueColumn] ?? '0').replace(/,/g, ''));
+      const rawValStr = String(r[valueColumn] ?? '').trim();
+      const parsedVal = rawValStr === '' ? NaN : Number(rawValStr.replace(/,/g, ''));
+      const isValidNum = rawValStr !== '' && Number.isFinite(parsedVal);
       const dateStr = dateColumn ? String(r[dateColumn] ?? 'Latest') : 'Latest';
       return {
         rawArea,
         matchedRegion,
-        value: Number.isFinite(numVal) ? numVal : 0,
+        value: isValidNum ? parsedVal : null,
         date: dateStr,
       };
     });
@@ -411,13 +450,21 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
   );
 
   // Distinct source names the matcher could not place, so the user can assign them by hand
-  const unmatchedNames = useMemo(() => {
+  const unmatchedStats = useMemo(() => {
     const counts = new Map<string, number>();
+    let blankRows = 0;
     for (const row of matchPreview.matchedRows) {
-      const name = row.rawArea.trim();
-      if (!row.matchedRegion && name) counts.set(name, (counts.get(name) || 0) + 1);
+      if (!row.matchedRegion) {
+        const name = row.rawArea.trim();
+        if (name) counts.set(name, (counts.get(name) || 0) + 1);
+        else blankRows++;
+      }
     }
-    return [...counts.entries()].slice(0, 40);
+    return {
+      entries: [...counts.entries()].slice(0, 40),
+      totalDistinct: counts.size,
+      blankRows,
+    };
   }, [matchPreview]);
 
   const handlePublish = async (e: React.FormEvent) => {
@@ -1099,19 +1146,19 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
                   : 'bg-white border-slate-200 shadow-sm'
               }`}
             >
-              <div className="flex items-center justify-between mb-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div className="flex items-center gap-2.5">
                   <span className="w-6 h-6 rounded-full bg-teal-500 text-slate-950 font-bold text-xs flex items-center justify-center">
                     2
                   </span>
-                  <h2 className="text-sm font-bold uppercase tracking-wider text-teal-400">
+                  <h2 className={`text-sm font-bold uppercase tracking-wider ${isDarkMode ? 'text-teal-400' : 'text-teal-700'}`}>
                     Column Mapping & Boundary Match Verification ({rows.length} rows loaded)
                   </h2>
                 </div>
 
                 {mappingMode === 'choropleth' && matchPreview.detection && (
-                  <div className="flex items-center gap-2 text-[11px]">
-                    <span className="text-slate-400">Auto-Match Scores:</span>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className={isDarkMode ? 'text-slate-400' : 'text-slate-600'}>Auto-Match Scores:</span>
                     {(['assembly', 'district', 'constituency', 'ward'] as BoundaryLevel[]).map(
                       (lvl) => {
                         const sc = matchPreview.detection!.scoresByLevel[lvl];
@@ -1122,8 +1169,12 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
                             onClick={() => setBoundaryLevel(lvl)}
                             className={`px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
                               boundaryLevel === lvl
-                                ? 'bg-teal-500/20 border-teal-400 text-teal-300'
-                                : 'bg-slate-800/60 border-slate-700 text-slate-400'
+                                ? isDarkMode
+                                  ? 'bg-teal-500/20 border-teal-400 text-teal-300'
+                                  : 'bg-teal-50 border-teal-600 text-teal-800'
+                                : isDarkMode
+                                  ? 'bg-slate-800/60 border-slate-700 text-slate-400'
+                                  : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
                             }`}
                           >
                             {lvl}: {sc.matched}/{sc.total}
@@ -1334,49 +1385,55 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
 
               {/* Live Mapping Preview Table */}
               {mappingMode === 'choropleth' && (
-                <div className="rounded-xl border border-slate-800 overflow-hidden">
-                  <div className="px-4 py-2.5 bg-slate-950/80 border-b border-slate-800 flex items-center justify-between text-xs">
-                    <span className="font-semibold text-teal-400">
+                <div className={`rounded-xl border overflow-hidden ${isDarkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+                  <div className={`px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs ${isDarkMode ? 'bg-slate-950/80 border-slate-800' : 'bg-teal-50/70 border-slate-200'}`}>
+                    <span className={`font-semibold ${isDarkMode ? 'text-teal-400' : 'text-teal-800'}`}>
                       Boundary Match Preview: {matchPreview.matchedCount} of {rows.length} rows mapped to official{' '}
                       <span className="uppercase">{boundaryLevel}</span> GIS polygons
                     </span>
-                    <span className="text-slate-400">Showing first 12 rows</span>
+                    <span className={isDarkMode ? 'text-slate-400' : 'text-slate-600'}>Showing first 12 rows</span>
                   </div>
                   <div className="overflow-x-auto max-h-64">
                     <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
+                      <thead className={`border-b ${isDarkMode ? 'bg-slate-900/90 text-slate-400 border-slate-800' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
                         <tr>
                           <th className="py-2 px-3">Uploaded Region Value</th>
                           <th className="py-2 px-3">Matched Official GIS Boundary</th>
                           <th className="py-2 px-3">Boundary Code</th>
                           <th className="py-2 px-3">State / Hub</th>
                           <th className="py-2 px-3 text-right">
-                            {metricLabel || valueColumn || 'Value'} ({unit})
+                            {metricLabel || valueColumn || 'Value'}{unit.trim() ? ` (${unit.trim()})` : ''}
                           </th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-800/60">
+                      <tbody className={`divide-y ${isDarkMode ? 'divide-slate-800/60' : 'divide-slate-200 bg-white'}`}>
                         {matchPreview.matchedRows.slice(0, 12).map((row, i) => (
                           <tr key={i}>
                             <td className="py-2 px-3 font-medium">{row.rawArea}</td>
                             <td className="py-2 px-3">
                               {row.matchedRegion ? (
-                                <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
+                                <span className={`inline-flex items-center gap-1 font-medium ${isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>
                                   <Check className="w-3.5 h-3.5" />
                                   {row.matchedRegion.name}
                                 </span>
                               ) : (
-                                <span className="text-amber-400">Unmatched on {boundaryLevel} tier</span>
+                                <span className={isDarkMode ? 'text-amber-400' : 'text-amber-700'}>Unmatched on {boundaryLevel} tier</span>
                               )}
                             </td>
-                            <td className="py-2 px-3 font-mono text-[11px] text-slate-400">
+                            <td className={`py-2 px-3 font-mono text-[11px] ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
                               {row.matchedRegion?.code || '—'}
                             </td>
-                            <td className="py-2 px-3 text-slate-400">
+                            <td className={isDarkMode ? 'py-2 px-3 text-slate-400' : 'py-2 px-3 text-slate-600'}>
                               {row.matchedRegion?.state || '—'}
                             </td>
-                            <td className="py-2 px-3 text-right font-mono font-semibold text-teal-300">
-                              {row.value} {unit}
+                            <td className={`py-2 px-3 text-right font-mono font-semibold ${row.value === null ? (isDarkMode ? 'text-amber-400' : 'text-amber-700') : (isDarkMode ? 'text-teal-300' : 'text-teal-700')}`}>
+                              {row.value === null ? (
+                                <span>Invalid (skipped)</span>
+                              ) : (
+                                <>
+                                  {row.value}{unit.trim() ? ` ${unit.trim()}` : ''}
+                                </>
+                              )}
                             </td>
                           </tr>
                         ))}
@@ -1412,44 +1469,52 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
                 </div>
               </div>
 
-              {unmatchedNames.length > 0 && (
+              {(unmatchedStats.totalDistinct > 0 || unmatchedStats.blankRows > 0) && (
                 <div className="mt-5">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400 mb-1">
-                    {unmatchedNames.length} source names did not match a {boundaryLevel}
+                  <h3 className={`text-xs font-bold uppercase tracking-wider mb-1 ${isDarkMode ? 'text-amber-400' : 'text-amber-700'}`}>
+                    {unmatchedStats.totalDistinct} source names did not match {boundaryLevel === 'assembly' ? 'an' : 'a'} {boundaryLevel}
+                    {unmatchedStats.totalDistinct > 40 ? ' (showing first 40)' : ''}
                   </h3>
+                  {unmatchedStats.blankRows > 0 && (
+                    <p className={`text-[11px] mb-2 ${isDarkMode ? 'text-amber-300/90' : 'text-amber-800'}`}>
+                      {unmatchedStats.blankRows} row(s) with blank or invalid area names will be skipped.
+                    </p>
+                  )}
                   <p className="text-[11px] text-slate-400 mb-3">
                     Assign them to the standard boundary. Your choices are saved with the layer, so the mapping survives every future refresh.
                   </p>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-72 overflow-y-auto">
-                    {unmatchedNames.map(([name, count]) => (
-                      <div key={name} className="flex items-center gap-2 text-xs">
-                        <span className="flex-1 truncate" title={name}>
-                          {name} <span className="text-slate-500">×{count}</span>
-                        </span>
-                        <select
-                          value={nameOverrides[name] || ''}
-                          onChange={(e) =>
-                            setNameOverrides((prev) => {
-                              const next = { ...prev };
-                              if (e.target.value) next[name] = e.target.value;
-                              else delete next[name];
-                              return next;
-                            })
-                          }
-                          className={`w-44 px-2 py-1.5 rounded-lg text-xs border ${isDarkMode ? 'bg-slate-950 border-slate-800 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-900'}`}
-                        >
-                          <option value="">Skip</option>
-                          {[...matchPreview.tierRegions]
-                            .sort((x, y) => x.name.localeCompare(y.name))
-                            .map((r) => (
-                              <option key={r.code} value={r.code}>
-                                {r.name}
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-                    ))}
-                  </div>
+                  {unmatchedStats.entries.length > 0 && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-72 overflow-y-auto">
+                      {unmatchedStats.entries.map(([name, count]) => (
+                        <div key={name} className="flex items-center gap-2 text-xs">
+                          <span className="flex-1 truncate" title={name}>
+                            {name} <span className="text-slate-500">×{count}</span>
+                          </span>
+                          <select
+                            value={nameOverrides[name] || ''}
+                            onChange={(e) =>
+                              setNameOverrides((prev) => {
+                                const next = { ...prev };
+                                if (e.target.value) next[name] = e.target.value;
+                                else delete next[name];
+                                return next;
+                              })
+                            }
+                            className={`w-44 px-2 py-1.5 rounded-lg text-xs border ${isDarkMode ? 'bg-slate-950 border-slate-800 text-slate-100' : 'bg-slate-50 border-slate-300 text-slate-900'}`}
+                          >
+                            <option value="">Skip</option>
+                            {[...matchPreview.tierRegions]
+                              .sort((x, y) => x.name.localeCompare(y.name))
+                              .map((r) => (
+                                <option key={r.code} value={r.code}>
+                                  {r.name}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </section>

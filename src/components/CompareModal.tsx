@@ -155,10 +155,10 @@ export default function CompareModal({
   return (
       <div className="compare-overlay fixed inset-0 z-60 flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div ref={dialogRef} tabIndex={-1} className="compare-shell hud-glass w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="compare-title">
-        <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
-          <div>
+        <div className="px-4 sm:px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-3">
+          <div className="min-w-0">
             <h2 id="compare-title" className="text-base font-bold flex items-center gap-2">
-              <ArrowLeftRight className="w-5 h-5 text-sky-400" />
+              <ArrowLeftRight className="w-5 h-5 text-sky-400 shrink-0" />
               Compare Regions
             </h2>
             <p className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
@@ -170,7 +170,7 @@ export default function CompareModal({
             onClick={onClose}
             aria-label="Close comparison"
             title="Close comparison"
-            className="hud-btn hud-drawer-close text-slate-400 hover:text-slate-700 dark:hover:text-white p-1 rounded-lg cursor-pointer"
+            className="hud-btn hud-drawer-close shrink-0 text-slate-400 hover:text-slate-700 dark:hover:text-white p-1 rounded-lg cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -250,16 +250,16 @@ export default function CompareModal({
                 </div>
 
                 {side.reg && (
-                  <details className="governance-details p-3 rounded-lg bg-slate-900/90 border border-slate-800 text-xs">
+                  <details className="governance-details overflow-hidden p-3 rounded-lg bg-slate-900/90 border border-slate-800 text-xs">
                     <summary className="cursor-pointer font-semibold">Governance &amp; Admin</summary>
                     <div className="mt-2 space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="min-w-0 break-words text-[10px] uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                         {side.reg.rep_role || 'Governance'}
                       </span>
                       {side.reg.rep_party && (
-                        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-semibold text-amber-300">
+                        <span className="max-w-full break-words whitespace-normal leading-tight px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-semibold text-amber-300">
                           {side.reg.rep_party}
                         </span>
                       )}

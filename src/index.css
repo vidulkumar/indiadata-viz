@@ -165,6 +165,7 @@ input[type="range"] { accent-color: var(--accent); }
   .hud-btn-compact, .hud-seg button { min-height: 44px; min-width: 44px; }
   input[type="range"] { min-height: 32px; }
   input[type="checkbox"] { min-width: 20px; min-height: 20px; }
+  button[role="checkbox"] { min-height: 18px; min-width: 18px; height: 18px; width: 18px; }
 }
 /* Compact controls keep visual size but expand hit area on touch via padding in markup where needed */
 
@@ -356,6 +357,9 @@ input[type="range"] { accent-color: var(--accent); }
   .mobile-command > div[aria-label="Civic lenses"] {
     margin-top: 0; display: flex; flex-wrap: nowrap; overflow-x: auto;
     min-height: 34px; padding-bottom: 0; gap: 4px;
+    padding-right: 36px;
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%);
   }
   .mobile-command > div[aria-label="Civic lenses"] > span { display: inline; }
   .mobile-command > div[aria-label="Civic lenses"] .hud-btn {
@@ -397,7 +401,7 @@ input[type="range"] { accent-color: var(--accent); }
   .boundary-status, .boundary-error-banner, .ward-gap-banner {
     top: calc(var(--hud-header-bottom, 168px) + 8px) !important;
   }
-  .ward-gap-banner { left: 8px !important; right: 8px !important; }
+  .ward-gap-banner { left: 8px !important; right: 56px !important; max-width: min(28rem, calc(100vw - 64px)); }
 }
 @media (min-width: 380px) and (max-width: 1023.5px) {
   .mobile-command .location-badge-mobile { display: inline-block; }
@@ -467,6 +471,11 @@ input[type="range"] { accent-color: var(--accent); }
 @media (max-width: 1023.5px) {
   button[aria-label="Open layers drawer"] { display: none !important; }
   .mobile-sheet:not(.mobile-sheet-peek) { padding-bottom: 8px; }
+  .layer-category-strip {
+    padding-right: 28px;
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%);
+  }
   nav[aria-label="Map panels"] { min-height: 48px; }
   .upload-page .upload-header h1 { color: var(--text-primary); }
   .upload-page section > div:first-child > div:last-child { flex-wrap: wrap; }

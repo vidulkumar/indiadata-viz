@@ -50,8 +50,22 @@ export function clearProxyCache(): void {
 
 /** Turns an empty or HTML upstream failure into a readable JSON error for the UI. */
 export function upstreamErrorBody(status: number, body: string): string {
-  if (status === 200) return body;
-  if (body.trim().startsWith('{')) return body;
+  if (status === 200) {
+    try {
+      JSON.parse(body);
+      return body;
+    } catch {
+      return JSON.stringify({ error: 'The source portal returned invalid JSON.' });
+    }
+  }
+  if (body.trim().startsWith('{')) {
+    try {
+      JSON.parse(body);
+      return body;
+    } catch {
+      // fall through to structured error
+    }
+  }
   const hint =
     status === 403
       ? ' (the portal blocks automated API access)'
@@ -79,6 +93,10 @@ export function parseFilters(raw: string | null): Record<string, string> | null 
   return sanitizeFilters(parsed);
 }
 
+const FILTER_CONTROL_RE = /[\u0000-\u001F\u007F]/;
+const FILTER_UNSAFE_RE = /[<>"'`\\]/;
+const FILTER_FORMULA_RE = /^[=@]/;
+
 export function sanitizeFilters(parsed: unknown): Record<string, string> | null {
   if (parsed === undefined || parsed === null) return {};
   if (typeof parsed !== 'object' || Array.isArray(parsed)) return null;
@@ -88,8 +106,10 @@ export function sanitizeFilters(parsed: unknown): Record<string, string> | null 
   for (const [k, v] of entries) {
     if (!COLUMN_RE.test(k)) return null;
     if (typeof v !== 'string' && typeof v !== 'number') return null;
+    if (typeof v === 'string' && FILTER_CONTROL_RE.test(v)) return null;
     const s = String(v).trim();
     if (s.length === 0 || s.length > 120) return null;
+    if (FILTER_UNSAFE_RE.test(s) || FILTER_FORMULA_RE.test(s)) return null;
     out[k] = s;
   }
   return out;

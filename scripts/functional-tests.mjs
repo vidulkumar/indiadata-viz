@@ -1446,15 +1446,13 @@ async function runSuiteJ(context) {
       const card = drawer.locator('.rounded-xl').filter({ hasText: 'FT Runtime Live Dataset' }).first();
       await card.waitFor({ state: 'visible' });
       await card.getByRole('checkbox').click();
-      await livePage.waitForTimeout(300);
-      assert.match(await card.innerText(), /LIVE · source unavailable/i);
+      await card.getByText(/LIVE · source unavailable/i).waitFor({ state: 'visible', timeout: 5000 });
 
       failLive = false;
       await card.getByRole('checkbox').click(); // toggle off
       await livePage.waitForTimeout(100);
       await card.getByRole('checkbox').click(); // toggle on (triggers refetch)
-      await livePage.waitForTimeout(400);
-      assert.match(await card.innerText(), /LIVE · 1\/1 rows mapped/i);
+      await card.getByText(/LIVE · 1\/1 rows mapped/i).waitFor({ state: 'visible', timeout: 5000 });
       await livePage.getByRole('button', { name: 'Open inspector' }).click();
       await livePage.waitForTimeout(150);
       assert.match(await livePage.locator('aside[aria-label="Inspector"]').innerText(), /77\s*idx/);

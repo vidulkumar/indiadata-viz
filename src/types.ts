@@ -679,7 +679,8 @@ export function sanitizeText(input: unknown, maxLen = 500): string {
   const raw = String(input ?? '')
     .replace(/<[^>]*>/g, '')
     .replace(/[\u0000-\u001F\u007F]/g, ' ')
-    .replace(/^[=+\-@\t\r]+/, '')
+    .trim()
+    .replace(/^[=+\-@]+/, '')
     .trim();
   return raw.slice(0, maxLen);
 }

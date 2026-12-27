@@ -69,6 +69,12 @@ function localSqliteApiPlugin(): Plugin {
           req.method === 'GET'
         ) {
           const level = url.searchParams.get('level') || 'district';
+          const allowedLevels = ['district', 'constituency', 'assembly', 'ward'];
+          if (!allowedLevels.includes(level)) {
+            return sendJson(res, 400, {
+              error: 'Invalid boundary level. Allowed: district, constituency, assembly, ward.',
+            });
+          }
           const features = getBoundariesFromLocalDb(db, level);
           return sendJson(res, 200, {
             type: 'FeatureCollection',
@@ -131,11 +137,23 @@ function localSqliteApiPlugin(): Plugin {
           req.method === 'POST'
         ) {
           const raw = await readBody(req);
-          const body = JSON.parse(raw || '{}');
-          const rawUrl = String(body.source_url || '').trim();
-          if (!/^https?:\/\/[^\s<>"]+$/i.test(rawUrl)) {
+          let body: Record<string, unknown>;
+          try {
+            body = JSON.parse(raw || '{}');
+          } catch {
+            return sendJson(res, 400, { error: 'Invalid JSON request body.' });
+          }
+          const rawSourceUrl = String(body.source_url ?? '');
+          const rawUrl = rawSourceUrl.trim();
+          if (/[\r\n]/.test(rawSourceUrl) || !/^https?:\/\/[^\s<>"]+$/i.test(rawUrl)) {
             return sendJson(res, 400, {
               error: 'A valid official https:// source URL is required.',
+            });
+          }
+          const name = String(body.name || '').trim();
+          if (!name) {
+            return sendJson(res, 400, {
+              error: 'A dataset name is required.',
             });
           }
           const slug = String(body.slug || `comm-${Date.now()}`).slice(0, 120);
@@ -156,7 +174,7 @@ function localSqliteApiPlugin(): Plugin {
           `);
           stmt.run(
             slug,
-            String(body.name || 'Uploaded Civic Dataset'),
+            name,
             String(body.description || ''),
             String(body.methodology || ''),
             String(body.layer_type || 'choropleth'),
@@ -166,7 +184,7 @@ function localSqliteApiPlugin(): Plugin {
             String(body.metric_label || 'Value'),
             String(body.unit || ''),
             String(body.publisher || 'Civic Contributor'),
-            String(body.source_url || ''),
+            rawUrl,
             String(body.license || 'GODL-India / CC-BY-4.0'),
             String(body.color || '#14b8a6'),
             Number(body.feature_count || 0),
@@ -188,7 +206,12 @@ function localSqliteApiPlugin(): Plugin {
 
         if (url.pathname === '/api/local/insights' && req.method === 'POST') {
           const raw = await readBody(req);
-          const body = JSON.parse(raw || '{}');
+          let body: Record<string, unknown>;
+          try {
+            body = JSON.parse(raw || '{}');
+          } catch {
+            return sendJson(res, 400, { error: 'Invalid JSON request body.' });
+          }
           const stmt = db.prepare(`
             INSERT INTO insights (
               region_code, region_name, title, summary, category,

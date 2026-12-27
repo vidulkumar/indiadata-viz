@@ -322,6 +322,7 @@ export function App() {
   // Verified CPCB stations loaded from Database + optional live sync from data.gov.in
   const [aqiStations, setAqiStations] = useState<AqiStation[]>([]);
   const [syncingLiveAqi, setSyncingLiveAqi] = useState<boolean>(false);
+  const [liveAqiMessage, setLiveAqiMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   // Uploaded / Community Layers (zero mock layers)
   const [customLayers, setCustomLayers] = useState<CustomLayer[]>([]);
@@ -334,6 +335,7 @@ export function App() {
     const params = new URLSearchParams(window.location.search);
     return Boolean(params.get('areaA')?.trim() || params.get('areaB')?.trim());
   });
+  const initialCompareUrlCheckedRef = useRef<boolean>(false);
 
   // MapLibre refs
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
@@ -678,6 +680,20 @@ export function App() {
     [regionsByTier]
   );
 
+  // If URL areaA/areaB auto-opened Compare on load, close it if neither code matches a loaded region
+  useEffect(() => {
+    if (initialCompareUrlCheckedRef.current) return;
+    if (boundaryStatus !== 'ready' || allRegions.length === 0) return;
+    initialCompareUrlCheckedRef.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const rawA = params.get('areaA')?.trim();
+    const rawB = params.get('areaB')?.trim();
+    if (!rawA && !rawB) return;
+    const validCodes = new Set(allRegions.map((r) => r.code));
+    if ((rawA && validCodes.has(rawA)) || (rawB && validCodes.has(rawB))) return;
+    closeCompare();
+  }, [boundaryStatus, allRegions, closeCompare]);
+
   const restoredManualLocationRef = useRef(false);
   useEffect(() => {
     if (!allRegions.length || restoredManualLocationRef.current) return;
@@ -810,6 +826,8 @@ export function App() {
     const fallback = selectedMetrics.find((k) => k !== 'aqi_pm25') || selectedMetrics[0];
     return fallback || null;
   }, [activeCustomChoropleth, selectedMetrics, activeMetric]);
+
+  const hasActiveChoropleth = Boolean(activeCustomChoropleth || selectedMetrics.length > 0);
 
   const getRegionChoroplethValue = useCallback(
     (region: Region): number => {
@@ -1636,6 +1654,8 @@ export function App() {
       el.style.backgroundColor = bg;
       el.style.opacity = String(Math.max(0.25, Math.min(1, aqiOpacity + 0.15)));
       el.textContent = `${st.aqi}`;
+      el.setAttribute('aria-label', `${st.station} — AQI ${st.aqi}`);
+      el.title = `${st.station} (${st.city}) — AQI ${st.aqi}`;
 
       el.addEventListener('mouseenter', (ev) => {
         const rect = mapContainerRef.current?.getBoundingClientRect();
@@ -1695,6 +1715,8 @@ export function App() {
             ? `${pt.primaryMetricValue}${pt.primaryMetricUnit ? ' ' + pt.primaryMetricUnit.split(' ')[0] : ''}`
             : ov.badgeText || 'PIN';
         el.textContent = `${ov.badgeText || ''} ${shortVal}`.trim();
+        el.setAttribute('aria-label', `${pt.name} — ${ov.shortTitle}`);
+        el.title = pt.name;
 
         el.addEventListener('mouseenter', (ev) => {
           const rect = mapContainerRef.current?.getBoundingClientRect();
@@ -1918,39 +1940,47 @@ export function App() {
   // Live CPCB Sync via /api/datagov
   const handleSyncLiveCpcb = async () => {
     setSyncingLiveAqi(true);
+    setLiveAqiMessage(null);
     try {
       const res = await fetch(
         '/api/datagov?resource_id=3b01bcb8-0b14-4abf-b6f2-c1bfd384ba69&limit=100'
       );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const records = Array.isArray(data.records) ? data.records : [];
-      if (records.length > 0) {
-        const mapped: AqiStation[] = records
-          .filter(
-            (r: any) =>
-              Number.isFinite(Number(r.latitude)) && Number.isFinite(Number(r.longitude))
-          )
-          .map((r: any) => {
-            const pm25 = Number(r.pollutant_avg || r.pm25 || 185);
-            return {
-              station: String(r.station || 'CPCB Station'),
-              city: String(r.city || 'NCR'),
-              state: String(r.state || 'NCR'),
-              lat: Number(r.latitude),
-              lon: Number(r.longitude),
-              aqi: Math.min(500, Math.round(pm25 * 1.45)),
-              pm25,
-              pm10: Number(r.pm10 || Math.round(pm25 * 1.6)),
-              no2: Number(r.no2 || 48),
-              updated: String(r.last_update || 'Live data.gov.in Sync'),
-              sourceLabel: 'Live data.gov.in CPCB Resource (3b01bcb8)',
-              sourceUrl: CPCB_DATAGOV_URL,
-            };
-          });
-        if (mapped.length > 0) setAqiStations(mapped);
+      const mapped: AqiStation[] = records
+        .filter(
+          (r: any) =>
+            Number.isFinite(Number(r.latitude)) && Number.isFinite(Number(r.longitude))
+        )
+        .map((r: any) => {
+          const pm25 = Number(r.pollutant_avg || r.pm25 || 185);
+          return {
+            station: String(r.station || 'CPCB Station'),
+            city: String(r.city || 'NCR'),
+            state: String(r.state || 'NCR'),
+            lat: Number(r.latitude),
+            lon: Number(r.longitude),
+            aqi: Math.min(500, Math.round(pm25 * 1.45)),
+            pm25,
+            pm10: Number(r.pm10 || Math.round(pm25 * 1.6)),
+            no2: Number(r.no2 || 48),
+            updated: String(r.last_update || 'Live data.gov.in Sync'),
+            sourceLabel: 'Live data.gov.in CPCB Resource (3b01bcb8)',
+            sourceUrl: CPCB_DATAGOV_URL,
+          };
+        });
+      if (mapped.length > 0) {
+        setAqiStations(mapped);
+        setLiveAqiMessage({ kind: 'ok', text: `Synced ${mapped.length} live CPCB stations` });
+      } else {
+        throw new Error('No live station records returned');
       }
     } catch {
-      // keep verified CPCB bulletin stations
+      setLiveAqiMessage({
+        kind: 'error',
+        text: `Live sync unavailable — showing ${aqiStations.length} verified stations`,
+      });
     } finally {
       setSyncingLiveAqi(false);
     }
@@ -2265,7 +2295,7 @@ export function App() {
             <button className="hud-btn max-lg:hidden" data-active={statsTrayOpen} aria-label="Toggle data table" title="Toggle data table" onClick={() => setStatsTrayOpen((v) => !v)}><BarChart3 className="h-4 w-4" /><span className="hidden xl:inline">Table</span></button>
             <button className="hud-btn" title="Compare regions" aria-label="Compare regions" onClick={() => setIsCompareOpen(true)}><ArrowLeftRight className="h-4 w-4" /><span className="hidden sm:inline">Compare</span></button>
             <button className="hud-btn" title="Export PNG map card" aria-label="Export PNG map card" onClick={exportMapCard}><Download className="h-4 w-4" /><span className="hidden xl:inline">PNG</span></button>
-            <button className="hud-btn hud-btn-accent" title="Upload data" aria-label="Upload data" onClick={() => navigateTo('upload')}><Upload className="h-4 w-4" /><span className="hidden sm:inline">Upload</span></button>
+            <button className="hud-btn hud-btn-accent" title="Upload data" aria-label="Upload data" onClick={() => navigateTo('upload')}><Upload className="h-4 w-4" /><span className="hidden lg:inline">Upload</span></button>
             <button className="hud-btn px-2" title="Toggle dark or light basemap" aria-label="Toggle dark or light basemap" onClick={() => setIsDarkMode((d) => !d)}>{isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
             <button
               type="button"
@@ -2366,7 +2396,18 @@ export function App() {
               >
                 {totalCheckedCount} on map
               </span>
-              <button type="button" className="hud-btn hud-drawer-close ml-1" aria-label="Close layers" title="Close layers" onClick={() => { setIsLayerDrawerOpen(false); setMobileSheetSnap('peek'); setMobileTab('layers'); }}><X className="h-4 w-4" /></button>
+              <div className="flex items-center gap-1 ml-1">
+                <button
+                  type="button"
+                  className="hud-btn hud-drawer-close lg:hidden"
+                  aria-label="Expand or collapse layers"
+                  title="Expand or collapse layers"
+                  onClick={() => cycleSheetSnap(mobileSheetSnap === 'full' ? -1 : 1)}
+                >
+                  {mobileSheetSnap === 'full' ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+                </button>
+                <button type="button" className="hud-btn hud-drawer-close" aria-label="Close layers" title="Close layers" onClick={() => { setIsLayerDrawerOpen(false); setMobileSheetSnap('peek'); setMobileTab('layers'); }}><X className="h-4 w-4" /></button>
+              </div>
             </div>
 
             {/* Search through available data layers */}
@@ -2563,6 +2604,40 @@ export function App() {
                             </p>
                           )}
 
+                          {item.kind === 'custom' &&
+                            item.customLayer?.sourceMode === 'live' &&
+                            item.customLayer?.liveInfo?.state === 'error' && (
+                              <div
+                                role="alert"
+                                className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-[10px] ${
+                                  isDarkMode
+                                    ? 'border-amber-500/40 bg-amber-950/40 text-amber-300'
+                                    : 'border-amber-300 bg-amber-50 text-amber-800'
+                                }`}
+                              >
+                                <span className="min-w-0 truncate">
+                                  {item.customLayer.liveInfo.message || 'Live fetch failed'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCustomLayers((prev) =>
+                                      prev.map((x) =>
+                                        x.id === item.id
+                                          ? { ...x, liveLoaded: false, liveInfo: { state: 'idle' } }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  className={`shrink-0 font-semibold underline cursor-pointer ${
+                                    isDarkMode ? 'text-amber-200 hover:text-white' : 'text-amber-900 hover:text-amber-700'
+                                  }`}
+                                >
+                                  Retry fetch
+                                </button>
+                              </div>
+                            )}
+
                           {/* Opacity Slider */}
                           <div className="space-y-1">
                             <div className="flex items-center justify-between">
@@ -2580,6 +2655,7 @@ export function App() {
                             </div>
                             <input
                               type="range"
+                              aria-label={`Opacity for ${item.title}`}
                               min={0.1}
                               max={1}
                               step={0.05}
@@ -2611,6 +2687,22 @@ export function App() {
                                   {syncingLiveAqi ? 'Syncing…' : 'Sync Live API'}
                                 </button>
                               </div>
+                              {liveAqiMessage && (
+                                <p
+                                  role={liveAqiMessage.kind === 'error' ? 'alert' : 'status'}
+                                  className={`text-[10px] font-medium ${
+                                    liveAqiMessage.kind === 'error'
+                                      ? isDarkMode
+                                        ? 'text-amber-400'
+                                        : 'text-amber-700'
+                                      : isDarkMode
+                                        ? 'text-emerald-400'
+                                        : 'text-emerald-700'
+                                  }`}
+                                >
+                                  {liveAqiMessage.text}
+                                </p>
+                              )}
                               <div
                                 className={`grid grid-cols-3 gap-1 p-1 rounded-lg ${
                                   isDarkMode ? 'bg-slate-900' : 'bg-slate-200/70'
@@ -2984,53 +3076,68 @@ export function App() {
 
           {/* Legend Card — offset past the drawer tray on desktop, hidden under the sheet on mobile */}
           <div className={`map-legend hud-glass absolute z-10 hidden w-[260px] space-y-2 p-3 text-xs lg:bottom-3 lg:block ${isLayerDrawerOpen ? 'lg:left-[416px]' : 'lg:left-3'} ${statsTrayOpen ? 'lg:bottom-[240px]' : ''}`}>
-            <div className="flex items-center justify-between gap-3">
-              <span className="font-bold">
-                {activeCustomChoropleth
-                  ? `${activeCustomChoropleth.name} (${activeCustomChoropleth.unit})`
-                  : activeMetricCfg.label}
-              </span>
-            </div>
-            <div className="flex items-center gap-1">
-              {legendStops.map(([val, col], idx) => (
-                <div key={idx} className="flex-1 text-center">
-                  <div
-                    className="h-2.5 w-full rounded-sm mb-1"
-                    style={{ backgroundColor: col }}
-                  />
+            {hasActiveChoropleth ? (
+              <>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-bold">
+                    {activeCustomChoropleth
+                      ? `${activeCustomChoropleth.name} (${activeCustomChoropleth.unit})`
+                      : activeMetricCfg.label}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1">
+                  {legendStops.map(([val, col], idx) => (
+                    <div key={idx} className="flex-1 text-center">
+                      <div
+                        className="h-2.5 w-full rounded-sm mb-1"
+                        style={{ backgroundColor: col }}
+                      />
+                      <span
+                        className={`text-[9px] font-mono ${
+                          isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                        }`}
+                      >
+                        {val}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div
+                  className={`pt-1 border-t flex items-center justify-between text-[10px] ${
+                    isDarkMode ? 'border-slate-800' : 'border-slate-200'
+                  }`}
+                >
+                  <a
+                    href={
+                      activeCustomChoropleth?.sourceUrl || activeMetricCfg.sourceUrl
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-teal-500 hover:underline inline-flex items-center gap-1 font-semibold"
+                  >
+                    Verify Legend Source <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
                   <span
-                    className={`text-[9px] font-mono ${
+                    className={`font-mono ${
                       isDarkMode ? 'text-slate-400' : 'text-slate-500'
                     }`}
                   >
-                    {val}
+                    Opacity: {Math.round(activeChoroplethOpacity * 100)}%
                   </span>
                 </div>
-              ))}
-            </div>
-            <div
-              className={`pt-1 border-t flex items-center justify-between text-[10px] ${
-                isDarkMode ? 'border-slate-800' : 'border-slate-200'
-              }`}
-            >
-              <a
-                href={
-                  activeCustomChoropleth?.sourceUrl || activeMetricCfg.sourceUrl
-                }
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-teal-500 hover:underline inline-flex items-center gap-1 font-semibold"
-              >
-                Verify Legend Source <ExternalLink className="w-2.5 h-2.5" />
-              </a>
-              <span
-                className={`font-mono ${
-                  isDarkMode ? 'text-slate-400' : 'text-slate-500'
-                }`}
-              >
-                Opacity: {Math.round(activeChoroplethOpacity * 100)}%
-              </span>
-            </div>
+              </>
+            ) : (
+              <div className="space-y-1">
+                <div className="font-bold">No active map fill layers</div>
+                <p
+                  className={`text-[10px] leading-snug ${
+                    isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                  }`}
+                >
+                  Select a dataset in Layers to color the map.
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Bottom stats tray: filtered regions as a table (desktop tray / mobile Stats tab) */}
@@ -3076,7 +3183,7 @@ export function App() {
           <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-2 px-3 py-2" style={{ background: 'var(--glass-bg-strong)', borderBottom: '1px solid var(--glass-border)' }}>
             <span className="hud-label">Inspector {selectedRegion ? `· ${selectedRegion.name}` : ''}</span>
             <div className="flex items-center gap-1">
-              <button className="hud-btn px-2 lg:hidden" aria-label="Expand or collapse panel" title="Expand or collapse panel" onClick={() => cycleSheetSnap(1)}>{mobileSheetSnap === 'full' ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}</button>
+              <button className="hud-btn px-2 lg:hidden" aria-label="Expand or collapse panel" title="Expand or collapse panel" onClick={() => cycleSheetSnap(mobileSheetSnap === 'full' ? -1 : 1)}>{mobileSheetSnap === 'full' ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}</button>
               <button className="hud-btn hud-drawer-close px-2" aria-label="Close inspector" title="Close inspector" onClick={closeInspector}><X className="h-4 w-4" /></button>
             </div>
           </div>
@@ -3482,7 +3589,7 @@ export function App() {
                         <span className="text-xs font-bold text-teal-400">
                           {cfg.label}
                         </span>
-                        <span className="text-base font-mono font-bold">
+                        <span className="text-base font-mono font-bold whitespace-nowrap">
                           {val !== undefined && val !== null ? String(val) : '—'}{' '}
                           <span className="text-xs font-normal text-slate-400">
                             {cfg.unit}
