@@ -24,6 +24,7 @@ import {
   getRegionMetricSource,
 } from './data/ncrDefaults';
 import { UploadDataPage } from './components/UploadDataPage';
+import { LocationPickerModal, LocationPick } from './components/LocationPickerModal';
 import CompareModal from './components/CompareModal';
 import { BenchmarkChart } from './components/CivicCharts';
 import { applyLiveData, fetchLiveRows } from './lib/liveSource';
@@ -168,11 +169,36 @@ export function App() {
   });
   const [focusHub, setFocusHub] = useState<FocusHubKey>(() => {
     const value = new URLSearchParams(window.location.search).get('focus');
-    return FOCUS_NCR_HUBS.some((hub) => hub.key === value) ? value as FocusHubKey : 'current';
+    if (FOCUS_NCR_HUBS.some((hub) => hub.key === value)) return value as FocusHubKey;
+    try {
+      const saved = JSON.parse(localStorage.getItem('indiadata_manual_location') || 'null');
+      if (FOCUS_NCR_HUBS.some((hub) => hub.key === saved?.focusHub)) return saved.focusHub;
+    } catch { /* ignore invalid saved location */ }
+    return 'current';
   });
   const [detectedDistrictCode, setDetectedDistrictCode] = useState<string>('dl-nct');
   const [detectedDistrictName, setDetectedDistrictName] = useState<string>('NCT of Delhi');
   const [gpsStatus, setGpsStatus] = useState<'detecting' | 'gps' | 'default'>('detecting');
+  const [isLocationOpen, setIsLocationOpen] = useState(false);
+  const [isMapPickingLocation, setIsMapPickingLocation] = useState(false);
+  const isMapPickingLocationRef = useRef(false);
+  const handleLocationPickRef = useRef<(pick: LocationPick) => void>(() => {});
+  const [manualCoordinate, setManualCoordinate] = useState<[number, number] | null>(null);
+  const initialLocationSource = (() => {
+    try {
+      const focusParam = new URLSearchParams(window.location.search).get('focus');
+      if (focusParam && focusParam !== 'current' && FOCUS_NCR_HUBS.some((h) => h.key === focusParam)) return 'manual';
+      if (localStorage.getItem('indiadata_manual_location')) return 'manual';
+    } catch { /* ignore storage errors */ }
+    return 'auto';
+  })() as 'auto' | 'gps' | 'manual' | 'default';
+  const [locationSource, setLocationSource] = useState<'auto' | 'gps' | 'manual' | 'default'>(initialLocationSource);
+  const locationSourceRef = useRef<'auto' | 'gps' | 'manual' | 'default'>(initialLocationSource);
+  const updateLocationSource = useCallback((source: 'auto' | 'gps' | 'manual' | 'default') => {
+    locationSourceRef.current = source;
+    setLocationSource(source);
+  }, []);
+  const locationModalTriggerRef = useRef<HTMLElement | null>(null);
 
   // Default selected metrics: Green Cover (ISFR 2023) & CPCB Air Quality
   const [activeMetric, setActiveMetric] = useState<MetricKey>(() => {
@@ -265,6 +291,9 @@ export function App() {
   const [statsTrayOpen, setStatsTrayOpen] = useState<boolean>(false);
   const [mobileSheetSnap, setMobileSheetSnap] = useState<'peek' | 'half' | 'full'>('peek');
   const [mobileTab, setMobileTab] = useState<'layers' | 'inspect' | 'stats'>('layers');
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches
+  );
 
   // Boundaries & Data state
   const [regionsByTier, setRegionsByTier] = useState<Record<BoundaryLevel, Region[]>>({
@@ -305,6 +334,8 @@ export function App() {
 
   // MapLibre refs
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const hudHeaderRef = useRef<HTMLElement | null>(null);
+  const locationMarkerRef = useRef<any>(null);
   const mapRef = useRef<any>(null);
   const mapReadyRef = useRef<boolean>(false);
   const [mapStyleReady, setMapStyleReady] = useState(false);
@@ -334,6 +365,7 @@ export function App() {
 
   const closeInspector = useCallback(() => {
     setIsInspectorOpen(false);
+    setMobileTab('layers');
     setMobileSheetSnap('peek');
     const map = mapRef.current;
     if (map) map.easeTo({
@@ -603,6 +635,9 @@ export function App() {
   useEffect(() => {
     const districts = regionsByTier.district;
     if (districts.length === 0) return;
+    const focusParam = new URLSearchParams(window.location.search).get('focus');
+    const hasValidFocusParam = FOCUS_NCR_HUBS.some((hub) => hub.key === focusParam);
+    if (locationSourceRef.current === 'manual' || hasValidFocusParam) return;
     if (!navigator.geolocation) {
       setGpsStatus('default');
       return;
@@ -615,13 +650,16 @@ export function App() {
           setDetectedDistrictCode(found.code);
           setDetectedDistrictName(found.name);
           setGpsStatus('gps');
-          if (!requestedRegionCodeRef.current) setSelectedRegion(found);
+          if (locationSourceRef.current !== 'manual') updateLocationSource('gps');
+          if (!requestedRegionCodeRef.current && locationSourceRef.current !== 'manual') setSelectedRegion(found);
         } else {
           setGpsStatus('default');
+          if (locationSourceRef.current !== 'manual') updateLocationSource('default');
         }
       },
       () => {
         setGpsStatus('default');
+        if (locationSourceRef.current !== 'manual') updateLocationSource('default');
       },
       { timeout: 5000 }
     );
@@ -636,6 +674,65 @@ export function App() {
     ],
     [regionsByTier]
   );
+
+  const restoredManualLocationRef = useRef(false);
+  useEffect(() => {
+    if (!allRegions.length || restoredManualLocationRef.current) return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const focusParam = params.get('focus');
+      const hasValidFocusParam = Boolean(focusParam && FOCUS_NCR_HUBS.some((hub) => hub.key === focusParam));
+      const hasUrlCenter = Boolean(params.get('center'));
+      const saved = JSON.parse(localStorage.getItem('indiadata_manual_location') || 'null');
+      const effectiveHub = hasValidFocusParam
+        ? (focusParam as FocusHubKey)
+        : (saved?.focusHub && FOCUS_NCR_HUBS.some((hub) => hub.key === saved.focusHub) ? saved.focusHub as FocusHubKey : null);
+
+      if (!saved && (!hasValidFocusParam || focusParam === 'current')) return;
+
+      restoredManualLocationRef.current = true;
+      if (effectiveHub && effectiveHub !== 'current') {
+        updateLocationSource('manual');
+        setFocusHub(effectiveHub);
+      }
+      if (saved?.kind === 'region') {
+        updateLocationSource('manual');
+        const region = allRegions.find((r) => r.code === saved.regionCode);
+        if (region) {
+          setSelectedRegion(region);
+          setBoundaryLevel(region.level);
+          if (!hasUrlCenter && region.center && mapRef.current) {
+            mapRef.current.jumpTo({ center: region.center, zoom: region.level === 'district' ? 10.3 : 11.4 });
+          }
+        }
+      } else if (saved?.kind === 'coords' && Number.isFinite(saved.lat) && Number.isFinite(saved.lon)) {
+        updateLocationSource('manual');
+        const point: [number, number] = [saved.lon, saved.lat];
+        setManualCoordinate(point);
+        const district = regionsByTier.district.find((r) => pointInGeometry(point, r.geojson));
+        if (district) { setDetectedDistrictCode(district.code); setDetectedDistrictName(district.name); }
+        else setSelectedRegion(null);
+        const region = allRegions.find((r) => r.code === saved.regionCode) || district;
+        if (region) { setSelectedRegion(region); setBoundaryLevel(region.level); }
+        if (!hasUrlCenter && mapRef.current) {
+          mapRef.current.jumpTo({ center: point, zoom: 11 });
+        }
+      } else if (effectiveHub && effectiveHub !== 'current') {
+        const hubCfg = FOCUS_NCR_HUBS.find((h) => h.key === effectiveHub);
+        if (hubCfg?.regionCode) {
+          const dist = regionsByTier.district.find((d) => d.code === hubCfg.regionCode);
+          if (dist) {
+            setDetectedDistrictCode(dist.code);
+            setDetectedDistrictName(dist.name);
+            setSelectedRegion(dist);
+          }
+        }
+        if (hubCfg && !hasUrlCenter && mapRef.current) {
+          mapRef.current.jumpTo({ center: hubCfg.center, zoom: hubCfg.zoom });
+        }
+      }
+    } catch { /* ignore invalid saved location */ }
+  }, [allRegions, regionsByTier.district, updateLocationSource]);
 
   useEffect(() => {
     allRegionsRef.current = allRegions;
@@ -1412,6 +1509,7 @@ export function App() {
     });
 
     map.on('click', 'ncr-transit-corridors-line', (e: any) => {
+      if (isMapPickingLocationRef.current) return;
       const lineId = e.features?.[0]?.properties?.id;
       const overlayId = e.features?.[0]?.properties?.overlayId;
       const ov = verifiedOverlayLayersRef.current.find((o) => o.id === overlayId);
@@ -1425,6 +1523,7 @@ export function App() {
     });
 
     map.on('click', 'ncr-boundaries-fill', (e: any) => {
+      if (isMapPickingLocationRef.current) return;
       const code = e.features?.[0]?.properties?.code;
       if (!code) return;
       const found = allRegionsRef.current.find((r) => r.code === code);
@@ -1445,8 +1544,19 @@ export function App() {
         }
       }
     });
+    map.on('click', (e: any) => {
+      if (!isMapPickingLocationRef.current) return;
+      const point: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      handleLocationPickRef.current({ kind: 'coords', lon: point[0], lat: point[1], label: `${point[1].toFixed(4)}, ${point[0].toFixed(4)}` });
+    });
+
+    const resizeObserver = new ResizeObserver(() => {
+      mapRef.current?.resize();
+    });
+    resizeObserver.observe(mapContainerRef.current);
 
     return () => {
+      resizeObserver.disconnect();
       mapReadyRef.current = false;
       setMapStyleReady(false);
       setMapIdle(false);
@@ -1533,6 +1643,10 @@ export function App() {
       });
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();
+        if (isMapPickingLocationRef.current) {
+          handleLocationPickRef.current({ kind: 'coords', lon: st.lon, lat: st.lat, label: `${st.lat.toFixed(4)}, ${st.lon.toFixed(4)}` });
+          return;
+        }
         setSelectedOverlayPoint(null);
         setSelectedTransitLine(null);
         setSelectedStation(st);
@@ -1589,6 +1703,10 @@ export function App() {
         });
         el.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          if (isMapPickingLocationRef.current) {
+            handleLocationPickRef.current({ kind: 'coords', lon: pt.lon, lat: pt.lat, label: `${pt.lat.toFixed(4)}, ${pt.lon.toFixed(4)}` });
+            return;
+          }
           setSelectedStation(null);
           setSelectedTransitLine(null);
           setSelectedOverlayPoint({ point: pt, layer: ov });
@@ -1635,6 +1753,13 @@ export function App() {
   // Handle Focus Hub change
   const handleSelectFocusHub = (key: FocusHubKey) => {
     setFocusHub(key);
+    setManualCoordinate(null);
+    updateLocationSource(key === 'current' ? (gpsStatus === 'gps' ? 'gps' : 'default') : 'manual');
+    if (key !== 'current') {
+      try { localStorage.setItem('indiadata_manual_location', JSON.stringify({ kind: 'hub', focusHub: key })); } catch { /* storage may be disabled */ }
+    } else {
+      try { localStorage.removeItem('indiadata_manual_location'); } catch { /* storage may be disabled */ }
+    }
     const map = mapRef.current;
     if (!map) return;
     if (key === 'current') {
@@ -1654,6 +1779,125 @@ export function App() {
       }
     }
   };
+
+  const handleLocationPick = (pick: LocationPick) => {
+    setIsLocationOpen(false);
+    setIsMapPickingLocation(false);
+    requestAnimationFrame(() => locationModalTriggerRef.current?.focus());
+    updateLocationSource('manual');
+    const save = (value: Record<string, unknown>) => {
+      try { localStorage.setItem('indiadata_manual_location', JSON.stringify(value)); } catch { /* storage may be disabled */ }
+    };
+    if (pick.kind === 'hub') {
+      handleSelectFocusHub(pick.key);
+      return;
+    }
+    const map = mapRef.current;
+    if (pick.kind === 'region') {
+      setManualCoordinate(null);
+      const region = pick.region;
+      setBoundaryLevel(region.level);
+      setSelectedRegion(region);
+      const district = region.level === 'district' ? region : regionsByTier.district.find((d) => d.name === (region.district_name || region.parent_region) || d.code === region.code);
+      if (district) {
+        setDetectedDistrictCode(district.code);
+        setDetectedDistrictName(district.name);
+      }
+      const hub = FOCUS_NCR_HUBS.find((h) => h.key !== 'current' && h.regionCode === district?.code)?.key || 'all';
+      setFocusHub(hub);
+      save({ kind: 'region', regionCode: region.code, focusHub: hub, label: region.name });
+      if (map && region.center) map.flyTo({ center: region.center, zoom: region.level === 'district' ? 10.3 : 12, duration: 700 });
+      return;
+    }
+    const point: [number, number] = [pick.lon, pick.lat];
+    const district = regionsByTier.district.find((d) => pointInGeometry(point, d.geojson));
+    const child = (regionsByTier.ward.length ? regionsByTier.ward : regionsByTier.assembly).find((r) => pointInGeometry(point, r.geojson));
+    if (district) {
+      setDetectedDistrictCode(district.code);
+      setDetectedDistrictName(district.name);
+      setSelectedRegion(child || district);
+      setBoundaryLevel((child || district).level);
+      const hub = FOCUS_NCR_HUBS.find((h) => h.key !== 'current' && h.regionCode === district.code)?.key || 'all';
+      setFocusHub(hub);
+      save({ kind: 'coords', lat: pick.lat, lon: pick.lon, label: pick.label, regionCode: child?.code, districtCode: district.code, focusHub: hub });
+    } else {
+      setFocusHub('all');
+      setSelectedRegion(null);
+      save({ kind: 'coords', lat: pick.lat, lon: pick.lon, label: pick.label, focusHub: 'all' });
+    }
+    setManualCoordinate(point);
+    if (map) map.flyTo({ center: point, zoom: Math.max(map.getZoom(), 11), duration: 700 });
+  };
+  handleLocationPickRef.current = handleLocationPick;
+  isMapPickingLocationRef.current = isMapPickingLocation;
+
+  const requestGpsLocation = () => {
+    if (!navigator.geolocation) { setGpsStatus('default'); return; }
+    setGpsStatus('detecting');
+    navigator.geolocation.getCurrentPosition((pos) => {
+      const point: [number, number] = [pos.coords.longitude, pos.coords.latitude];
+      const district = regionsByTier.district.find((d) => pointInGeometry(point, d.geojson));
+      if (!district) {
+        setGpsStatus('default');
+        return;
+      }
+      updateLocationSource('gps');
+      setGpsStatus('gps');
+      setDetectedDistrictCode(district.code);
+      setDetectedDistrictName(district.name);
+      setSelectedRegion(district);
+      setFocusHub('current');
+      setManualCoordinate(null);
+      try { localStorage.removeItem('indiadata_manual_location'); } catch { /* storage may be disabled */ }
+      mapRef.current?.flyTo({ center: point, zoom: 11, duration: 700 });
+      setIsLocationOpen(false);
+      requestAnimationFrame(() => locationModalTriggerRef.current?.focus());
+    }, () => setGpsStatus('default'), { timeout: 8000, enableHighAccuracy: true });
+  };
+
+  useEffect(() => {
+    const header = hudHeaderRef.current;
+    if (!header || typeof ResizeObserver === 'undefined') return;
+    const update = () => document.documentElement.style.setProperty('--hud-header-bottom', `${Math.ceil(header.getBoundingClientRect().bottom)}px`);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(header);
+    window.addEventListener('resize', update);
+    return () => { observer.disconnect(); window.removeEventListener('resize', update); };
+  }, [currentPage]);
+
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1024px)');
+    const update = () => setIsDesktopViewport(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (isCompareOpen || isLocationOpen) return;
+      if (isMapPickingLocation) { setIsMapPickingLocation(false); requestAnimationFrame(() => locationModalTriggerRef.current?.focus()); return; }
+      if (isInspectorOpen) { closeInspector(); return; }
+      if (isLayerDrawerOpen) { setIsLayerDrawerOpen(false); setMobileSheetSnap('peek'); return; }
+      if (statsTrayOpen) { setStatsTrayOpen(false); setMobileTab('layers'); setMobileSheetSnap('peek'); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isCompareOpen, isLocationOpen, isMapPickingLocation, isInspectorOpen, isLayerDrawerOpen, statsTrayOpen, closeInspector]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    locationMarkerRef.current?.remove();
+    locationMarkerRef.current = null;
+    if (!manualCoordinate) return;
+    const el = document.createElement('div');
+    el.className = 'keep-round h-4 w-4 border-[3px] border-white bg-teal-600 shadow-lg';
+    locationMarkerRef.current = new window.maplibregl.Marker({ element: el }).setLngLat(manualCoordinate).addTo(map);
+    return () => { locationMarkerRef.current?.remove(); locationMarkerRef.current = null; };
+  }, [manualCoordinate, mapStyleReady]);
 
   // Live CPCB Sync via /api/datagov
   const handleSyncLiveCpcb = async () => {
@@ -1922,7 +2166,7 @@ export function App() {
       className={`relative h-[100dvh] w-full overflow-hidden select-none ${isDarkMode ? 'theme-dark bg-slate-950 text-slate-100' : 'theme-light bg-slate-100 text-slate-900'}`}
     >
       {/* ─── FLOATING COMMAND HUD: brand, tier, search, actions ─────────────── */}
-      <header className="hud-glass hud-glass-strong mobile-command absolute left-2 right-2 top-2 z-40 px-2.5 py-2 sm:left-3 sm:right-3 sm:top-3">
+      <header ref={hudHeaderRef} className="hud-glass hud-glass-strong mobile-command absolute left-2 right-2 top-2 z-40 px-2.5 py-2 sm:left-3 sm:right-3 sm:top-3">
         <div className="flex items-center gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <div className="hud-chip flex h-8 w-8 shrink-0 items-center justify-center" style={{ color: 'var(--accent)' }}>
@@ -1942,12 +2186,12 @@ export function App() {
             ))}
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            <button className="hud-btn max-lg:hidden" data-active={isLayerDrawerOpen} aria-label="Toggle layers drawer" onClick={openLayers}>{isLayerDrawerOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}<span className="hidden xl:inline">Layers · {totalCheckedCount} active</span></button>
-            <button className="hud-btn max-lg:hidden" data-active={statsTrayOpen} aria-label="Toggle data table" onClick={() => setStatsTrayOpen((v) => !v)}><BarChart3 className="h-4 w-4" /><span className="hidden xl:inline">Table</span></button>
-            <button className="hud-btn" aria-label="Compare regions" onClick={() => setIsCompareOpen(true)}><ArrowLeftRight className="h-4 w-4" /><span className="hidden sm:inline">Compare</span></button>
-            <button className="hud-btn" aria-label="Export PNG map card" onClick={exportMapCard}><Download className="h-4 w-4" /><span className="hidden xl:inline">PNG</span></button>
-            <button className="hud-btn hud-btn-accent" aria-label="Upload data" onClick={() => navigateTo('upload')}><Upload className="h-4 w-4" /><span className="hidden sm:inline">Upload</span></button>
-            <button className="hud-btn px-2" aria-label="Toggle dark or light basemap" onClick={() => setIsDarkMode((d) => !d)}>{isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
+            <button className="hud-btn max-lg:hidden" data-active={isLayerDrawerOpen} aria-label="Toggle layers drawer" title="Toggle layers drawer" onClick={openLayers}>{isLayerDrawerOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}<span className="hidden xl:inline">Layers · {totalCheckedCount} active</span></button>
+            <button className="hud-btn max-lg:hidden" data-active={statsTrayOpen} aria-label="Toggle data table" title="Toggle data table" onClick={() => setStatsTrayOpen((v) => !v)}><BarChart3 className="h-4 w-4" /><span className="hidden xl:inline">Table</span></button>
+            <button className="hud-btn" title="Compare regions" aria-label="Compare regions" onClick={() => setIsCompareOpen(true)}><ArrowLeftRight className="h-4 w-4" /><span className="hidden sm:inline">Compare</span></button>
+            <button className="hud-btn" title="Export PNG map card" aria-label="Export PNG map card" onClick={exportMapCard}><Download className="h-4 w-4" /><span className="hidden xl:inline">PNG</span></button>
+            <button className="hud-btn hud-btn-accent" title="Upload data" aria-label="Upload data" onClick={() => navigateTo('upload')}><Upload className="h-4 w-4" /><span className="hidden sm:inline">Upload</span></button>
+            <button className="hud-btn px-2" title="Toggle dark or light basemap" aria-label="Toggle dark or light basemap" onClick={() => setIsDarkMode((d) => !d)}>{isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
           </div>
         </div>
           <div className="map-search-row mt-2 flex gap-2 max-lg:flex-col max-lg:items-stretch lg:items-center">
@@ -1961,6 +2205,12 @@ export function App() {
             <input aria-label="Search regions or representatives" type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder={`Search ${boundaryLevel}, MP or MLA…`} className="hud-input h-9 w-full pl-8 pr-8 text-[12px]" />
             {searchQuery && <button aria-label="Clear search" onClick={() => setSearchQuery('')} className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center" style={{ color: 'var(--ink-3)' }}><X className="h-3.5 w-3.5" /></button>}
           </div>
+          <button type="button" className="location-selector hud-btn shrink-0 px-2 gap-1" title={`Location: ${focusHub === 'all' ? 'All NCR' : selectedRegion?.name || detectedDistrictName}${locationSource === 'manual' ? ' (Manual)' : locationSource === 'gps' ? ' (GPS)' : ''}`} aria-label="Choose map location" onClick={(event) => { locationModalTriggerRef.current = event.currentTarget; setIsLocationOpen(true); }}>
+            <LocateFixed className="h-4 w-4 shrink-0" />
+            <span className="max-w-[88px] truncate text-[11px] md:max-w-32">{focusHub === 'all' ? 'All NCR' : selectedRegion?.name || detectedDistrictName}</span>
+            {locationSource === 'manual' && <span className="hidden sm:inline rounded px-1 py-0.5 text-[9px] font-bold uppercase tracking-wide" style={{ background: 'var(--accent-dim)', color: 'var(--accent)' }}>Manual</span>}
+            {locationSource === 'gps' && <span className="hidden sm:inline rounded px-1 py-0.5 text-[9px] font-bold uppercase tracking-wide" style={{ background: 'var(--accent-dim)', color: 'var(--accent)' }}>GPS</span>}
+          </button>
           <span className="hud-numeric hidden shrink-0 text-[11px] sm:inline" style={{ color: 'var(--ink-2)' }}><strong>{searchedRegions.length}</strong> areas · <strong>{totalCheckedCount}</strong> layers on</span>
         </div>
         <div className="mt-2 flex items-center gap-1 overflow-x-auto pb-0.5 hud-scroll focus-strip" aria-label="Focus district">
@@ -1990,11 +2240,13 @@ export function App() {
       </header>
 
       {/* ─── MAIN WORKSPACE: full-bleed map + floating panels ───────────────── */}
-      <div className="absolute inset-0 overflow-hidden">
+      <div className="workspace-shell absolute inset-0">
         {/* ─── LEFT PANEL: GENERIC SEARCHABLE MULTI-SECTOR LAYER CATALOG ───── */}
         <aside
           ref={sheetRef}
           aria-label="Layer catalog"
+          aria-hidden={(isDesktopViewport && !isLayerDrawerOpen) || (!isDesktopViewport && mobileTab !== 'layers')}
+          inert={(isDesktopViewport && !isLayerDrawerOpen) || (!isDesktopViewport && mobileTab !== 'layers')}
           className={`hud-glass hud-rise mobile-sheet absolute z-30 flex flex-col overflow-hidden transition-[transform,opacity] duration-200 max-lg:inset-x-2 max-lg:bottom-[70px] lg:bottom-3 lg:left-3 lg:top-[158px] lg:w-[348px] ${sheetSnapClass} ${mobileSheetSnap === 'peek' ? 'mobile-sheet-peek' : ''} ${mobileTab === 'layers' ? '' : 'max-lg:hidden'} ${isLayerDrawerOpen ? '' : 'lg:pointer-events-none lg:-translate-x-[112%] lg:opacity-0'}`}
           style={{ borderRadius: 'var(--radius-panel)' }}
         >
@@ -2029,6 +2281,7 @@ export function App() {
               >
                 {totalCheckedCount} on map
               </span>
+              <button type="button" className="hud-btn hud-drawer-close ml-1" aria-label="Close layers" title="Close layers" onClick={() => { setIsLayerDrawerOpen(false); setMobileSheetSnap('peek'); setMobileTab('layers'); }}><X className="h-4 w-4" /></button>
             </div>
 
             {/* Search through available data layers */}
@@ -2312,10 +2565,10 @@ export function App() {
                                   href={item.sourceUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="text-[10px] font-semibold text-teal-500 hover:underline inline-flex items-center gap-1 truncate max-w-[155px]"
+                                  className="text-[10px] font-semibold text-teal-500 hover:underline inline-flex items-center gap-1 min-w-0 max-w-full"
                                   title={item.publisher}
                                 >
-                                  <span>{item.publisher}</span>
+                                  <span className="truncate">{item.publisher}</span>
                                   <ExternalLink className="w-2.5 h-2.5 shrink-0" />
                                 </a>
                               ) : (
@@ -2391,26 +2644,27 @@ export function App() {
 
         {/* ─── CENTER INTERACTIVE MAPLIBRE CANVAS ─────────────────────────── */}
         <main className="absolute inset-0 overflow-hidden">
-          <div ref={mapContainerRef} className="absolute inset-0 h-full w-full" aria-label="Interactive map of Delhi NCR civic data" role="application" />
+          <div ref={mapContainerRef} className={`absolute inset-0 h-full w-full ${isMapPickingLocation ? 'map-location-picking' : ''}`} aria-label="Interactive map of Delhi NCR civic data" role="application" />
+          {isMapPickingLocation && <div className="hud-glass absolute left-1/2 top-[calc(var(--hud-header-bottom,168px)+8px)] z-40 flex -translate-x-1/2 items-center gap-3 px-3 py-2 text-xs"><span>Click the map to choose a location</span><button className="hud-btn" onClick={() => { setIsMapPickingLocation(false); requestAnimationFrame(() => locationModalTriggerRef.current?.focus()); }}>Cancel</button></div>}
 
           {/* Custom map controls: zoom, reset north, my district */}
-          <div className="hud-glass absolute right-2 top-[142px] z-20 flex flex-col overflow-hidden sm:right-3 lg:top-[158px]" role="group" aria-label="Map controls">
-            <button className="hud-btn border-0 px-2" style={{ borderRadius: 0 }} aria-label="Zoom in" onClick={() => zoomBy(1)}><Plus className="h-4 w-4" /></button>
-            <button className="hud-btn border-0 px-2" style={{ borderRadius: 0, borderTop: '1px solid var(--glass-border)' }} aria-label="Zoom out" onClick={() => zoomBy(-1)}><Minus className="h-4 w-4" /></button>
-            <button className="hud-btn border-0 px-2" style={{ borderRadius: 0, borderTop: '1px solid var(--glass-border)' }} aria-label="Reset north" onClick={resetNorth}><Compass className="h-4 w-4" /></button>
-            <button className="hud-btn border-0 px-2" style={{ borderRadius: 0, borderTop: '1px solid var(--glass-border)' }} aria-label="Go to my district" onClick={() => handleSelectFocusHub('current')}><LocateFixed className="h-4 w-4" /></button>
+          <div className="map-controls-cluster hud-glass absolute right-2 top-[142px] z-20 flex flex-col overflow-hidden sm:right-3 lg:top-[158px]" data-inspector-open={isInspectorOpen} role="group" aria-label="Map controls">
+            <button className="hud-btn border-0 px-2" style={{ borderRadius: 0 }} aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(1)}><Plus className="h-4 w-4" /></button>
+            <button className="hud-btn border-0 px-2" style={{ borderRadius: 0, borderTop: '1px solid var(--glass-border)' }} aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(-1)}><Minus className="h-4 w-4" /></button>
+            <button className="hud-btn border-0 px-2" style={{ borderRadius: 0, borderTop: '1px solid var(--glass-border)' }} aria-label="Reset north" title="Reset north" onClick={resetNorth}><Compass className="h-4 w-4" /></button>
+            <button className="hud-btn border-0 px-2" style={{ borderRadius: 0, borderTop: '1px solid var(--glass-border)' }} title="Choose location" aria-label="Choose location" onClick={(event) => { locationModalTriggerRef.current = event.currentTarget; setIsLocationOpen(true); }}><LocateFixed className="h-4 w-4" /></button>
           </div>
 
           {/* Boundary loading / error / ready status */}
           {boundaryStatus === 'loading' && (
-            <div className="hud-glass absolute left-1/2 top-[168px] z-20 w-[min(92vw,380px)] -translate-x-1/2 p-3 lg:top-[158px]" role="status" aria-live="polite">
+            <div className="boundary-status hud-glass absolute left-1/2 top-[168px] z-20 w-[min(92vw,380px)] -translate-x-1/2 p-3 lg:top-[158px]" role="status" aria-live="polite">
               <div className="flex items-center gap-2 text-[11px] font-semibold"><Database className="h-4 w-4" style={{ color: 'var(--accent)' }} /> Loading verified boundaries…</div>
               <div className="mt-2 space-y-1.5"><div className="hud-skeleton h-3 w-full" /><div className="hud-skeleton h-3 w-2/3" /></div>
               <p className="mt-2 text-[10px]" style={{ color: 'var(--ink-3)' }}>Fetching the 740 official GIS polygons. The map fills in as soon as they arrive.</p>
             </div>
           )}
           {boundaryStatus === 'error' && (
-            <div className="hud-glass absolute left-1/2 top-[168px] z-20 w-[min(92vw,400px)] -translate-x-1/2 p-3 lg:top-[158px]" role="alert">
+            <div className="boundary-error-banner hud-glass absolute left-1/2 top-[168px] z-20 w-[min(92vw,400px)] -translate-x-1/2 p-3 lg:top-[158px]" role="alert">
               <div className="flex items-start gap-2">
                 <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--danger)' }} />
                 <div className="min-w-0"><div className="text-[12px] font-bold">Boundaries could not be loaded</div><p className="mt-1 break-words text-[11px]" style={{ color: 'var(--ink-2)' }}>{boundaryError || 'The spatial database is unreachable.'}</p></div>
@@ -2421,7 +2675,7 @@ export function App() {
 
           {/* Ward Rural / Industrial Gap Notice Banner */}
           {boundaryLevel === 'ward' && (
-            <div className="hud-glass absolute left-2 right-2 top-[142px] z-10 flex items-start gap-2 p-2.5 text-[11px] sm:left-3 sm:right-auto sm:max-w-md lg:left-[416px] lg:top-[158px]">
+            <div className="ward-gap-banner hud-glass absolute left-2 right-2 top-[142px] z-10 flex items-start gap-2 p-2.5 text-[11px] sm:left-3 sm:right-auto sm:max-w-md lg:left-[416px] lg:top-[158px]">
               <Info className="w-4 h-4 text-teal-500 shrink-0 mt-0.5" />
               <span>
                 Showing <strong>612 digitized Urban Local Body (ULB) wards</strong> across MCD, NDMC, Delhi Cantt, MCF, MCG, GMC &amp; Sonipat MC with parent district outlines. Unfilled gaps between cities represent rural Gram Panchayats or Industrial Authorities.
@@ -2695,25 +2949,26 @@ export function App() {
           </div>
 
           {/* Bottom stats tray: filtered regions as a table (desktop tray / mobile Stats tab) */}
-          <div className={`hud-glass absolute z-20 overflow-hidden max-lg:inset-x-2 max-lg:bottom-[74px] lg:bottom-3 ${isLayerDrawerOpen ? 'lg:left-[416px]' : 'lg:left-3'} ${isInspectorOpen ? 'lg:right-[392px]' : 'lg:right-3'} ${sheetSnapClass} ${mobileTab === 'stats' ? 'max-lg:block' : 'max-lg:hidden'} ${statsTrayOpen ? 'lg:block' : 'lg:hidden'}`} role="region" aria-label="Region data table">
+          <div className={`hud-glass absolute z-20 overflow-hidden max-lg:inset-x-2 max-lg:bottom-[74px] lg:bottom-3 ${isLayerDrawerOpen ? 'lg:left-[416px]' : 'lg:left-3'} ${isInspectorOpen ? 'lg:right-[392px]' : 'lg:right-3'} ${sheetSnapClass} ${mobileTab === 'stats' && statsTrayOpen ? 'max-lg:block' : 'max-lg:hidden'} ${statsTrayOpen ? 'lg:block' : 'lg:hidden'}`} role="region" aria-label="Region data table" aria-hidden={!statsTrayOpen || (!isDesktopViewport && mobileTab !== 'stats')} inert={!statsTrayOpen || (!isDesktopViewport && mobileTab !== 'stats')}>
+            <div className="sheet-handle flex min-h-11 items-center justify-center lg:hidden" onPointerDown={onSheetPointerDown} onPointerUp={onSheetPointerUp} role="button" aria-label="Drag to resize table" tabIndex={0} onKeyDown={(e) => { if (e.key === 'ArrowUp') cycleSheetSnap(1); if (e.key === 'ArrowDown') cycleSheetSnap(-1); }}><span className="h-1 w-10 rounded-sm" style={{ background: 'var(--glass-border-strong)' }} /></div>
             <div className="flex items-center justify-between gap-2 px-3 pt-2.5">
-              <span className="text-[11px] font-bold">{boundaryLevel} — {searchedRegions.length} areas · {activeMetricCfg.shortLabel} ({activeMetricCfg.unit})</span>
-              <button className="hud-btn px-2 max-lg:hidden" aria-label="Close data table" onClick={() => setStatsTrayOpen(false)}><ChevronDown className="h-4 w-4" /></button>
+              <span className="text-[11px] font-bold">{boundaryLevel} — {searchedRegions.length} {searchedRegions.length === 1 ? 'area' : 'areas'} · {activeMetricCfg.shortLabel} ({activeMetricCfg.unit})</span>
+              <button className="hud-btn hud-drawer-close px-2" aria-label="Close data table" title="Close data table" onClick={() => { setStatsTrayOpen(false); setMobileSheetSnap('peek'); setMobileTab('layers'); }}><X className="h-4 w-4" /></button>
             </div>
             <p className="px-3 pt-0.5 text-[10px]" style={{ color: 'var(--ink-3)' }}>Tap a row to inspect it on the map. Values use the dataset that is currently colouring the map.</p>
             <div className="hud-scroll mt-2 max-h-[180px] overflow-auto px-2 pb-2 lg:max-h-[190px]">
               {searchedRegions.length === 0 ? (
                 <div className="p-4 text-center text-[11px]" style={{ color: 'var(--ink-2)' }}>No areas match “{searchQuery}”. Clear the search or pick a different focus district — every polygon at this level will reappear here.</div>
               ) : (
-                <table className="w-full min-w-[520px] border-collapse text-[11px]">
-                  <thead><tr style={{ color: 'var(--ink-3)' }}><th className="px-2 py-1.5 text-left font-semibold">Area</th><th className="px-2 py-1.5 text-left font-semibold">State / Parent</th><th className="px-2 py-1.5 text-right font-semibold">{activeMetricCfg.shortLabel}</th><th className="px-2 py-1.5 text-right font-semibold">Area km²</th></tr></thead>
+                <table className="w-full sm:min-w-[520px] border-collapse text-[11px]">
+                  <thead><tr style={{ color: 'var(--ink-3)' }}><th className="px-2 py-1.5 text-left font-semibold">Area</th><th className="table-col-desktop px-2 py-1.5 text-left font-semibold">State / Parent</th><th className="px-2 py-1.5 text-right font-semibold whitespace-nowrap">{activeMetricCfg.shortLabel}</th><th className="table-col-desktop px-2 py-1.5 text-right font-semibold">Area km²</th></tr></thead>
                   <tbody>
                     {searchedRegions.slice(0, 120).map((r) => (
                       <tr key={r.code} onClick={() => { setSelectedRegion(r); setSelectedStation(null); setSelectedOverlayPoint(null); setSelectedTransitLine(null); openInspector(); const map = mapRef.current; if (map && r.center) map.flyTo({ center: r.center, duration: 600 }); }} className="cursor-pointer" style={{ borderTop: '1px solid var(--glass-border)', background: selectedRegion?.code === r.code ? 'var(--accent-dim)' : undefined }}>
-                        <td className="max-w-[220px] truncate px-2 py-1.5 font-semibold">{r.name}</td>
-                        <td className="max-w-[180px] truncate px-2 py-1.5" style={{ color: 'var(--ink-2)' }}>{r.state}{r.parent_region ? ` · ${r.parent_region}` : ''}</td>
-                        <td className="hud-numeric px-2 py-1.5 text-right font-bold" style={{ color: 'var(--accent)' }}>{(() => { const v = getRegionChoroplethValue(r); return Number.isFinite(v) ? `${v} ${activeCustomChoropleth ? (activeCustomChoropleth.unit || '') : activeMetricCfg.unit}` : '—'; })()}</td>
-                        <td className="hud-numeric px-2 py-1.5 text-right" style={{ color: 'var(--ink-2)' }}>{r.area_sq_km ?? '—'}</td>
+                        <td className="max-w-[180px] sm:max-w-[220px] truncate px-2 py-1.5 font-semibold">{r.name}</td>
+                        <td className="table-col-desktop max-w-[180px] truncate px-2 py-1.5" style={{ color: 'var(--ink-2)' }}>{r.state}{r.parent_region ? ` · ${r.parent_region}` : ''}</td>
+                        <td className="hud-numeric whitespace-nowrap px-2 py-1.5 text-right font-bold" style={{ color: 'var(--accent)' }}>{(() => { const v = getRegionChoroplethValue(r); return Number.isFinite(v) ? `${v} ${activeCustomChoropleth ? (activeCustomChoropleth.unit || '') : activeMetricCfg.unit}` : '—'; })()}</td>
+                        <td className="table-col-desktop hud-numeric px-2 py-1.5 text-right" style={{ color: 'var(--ink-2)' }}>{r.area_sq_km ?? '—'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -2726,6 +2981,8 @@ export function App() {
         {/* ─── RIGHT SIDE PANEL: VERIFIED DATA & CLICKABLE SOURCE LINKS ───── */}
         <aside
           aria-label="Inspector"
+          aria-hidden={(isDesktopViewport && !isInspectorOpen) || (!isDesktopViewport && (mobileTab !== 'inspect' || mobileSheetSnap === 'peek'))}
+          inert={(isDesktopViewport && !isInspectorOpen) || (!isDesktopViewport && (mobileTab !== 'inspect' || mobileSheetSnap === 'peek'))}
           className={`mobile-sheet hud-glass hud-rise hud-scroll absolute z-30 flex flex-col overflow-y-auto transition-[transform,opacity] duration-200 max-lg:inset-x-2 max-lg:bottom-[74px] lg:bottom-3 lg:right-3 lg:top-[158px] lg:w-[372px] ${sheetSnapClass} ${mobileTab === 'inspect' ? '' : 'max-lg:hidden'} ${isInspectorOpen ? '' : 'lg:pointer-events-none lg:translate-x-[112%] lg:opacity-0'}`}
         >
           <div className="sheet-handle flex shrink-0 items-center justify-center pt-2 lg:hidden" onPointerDown={onSheetPointerDown} onPointerUp={onSheetPointerUp} role="button" aria-label="Drag to resize panel" tabIndex={0} onKeyDown={(e) => { if (e.key === 'ArrowUp') cycleSheetSnap(1); if (e.key === 'ArrowDown') cycleSheetSnap(-1); }}>
@@ -2734,8 +2991,8 @@ export function App() {
           <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-2 px-3 py-2" style={{ background: 'var(--glass-bg-strong)', borderBottom: '1px solid var(--glass-border)' }}>
             <span className="hud-label">Inspector {selectedRegion ? `· ${selectedRegion.name}` : ''}</span>
             <div className="flex items-center gap-1">
-              <button className="hud-btn px-2 lg:hidden" aria-label="Expand or collapse panel" onClick={() => cycleSheetSnap(1)}>{mobileSheetSnap === 'full' ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}</button>
-              <button className="hud-btn px-2 max-lg:hidden" aria-label="Close inspector" onClick={closeInspector}><X className="h-4 w-4" /></button>
+              <button className="hud-btn px-2 lg:hidden" aria-label="Expand or collapse panel" title="Expand or collapse panel" onClick={() => cycleSheetSnap(1)}>{mobileSheetSnap === 'full' ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}</button>
+              <button className="hud-btn hud-drawer-close px-2" aria-label="Close inspector" title="Close inspector" onClick={closeInspector}><X className="h-4 w-4" /></button>
             </div>
           </div>
           {selectedOverlayPoint ? (
@@ -3107,10 +3364,10 @@ export function App() {
 
               {/* ─── GENERIC SELECTED LAYERS WITH DIRECT SOURCE LINKS ──────── */}
               <div className="space-y-3">
-                <div className="text-xs font-bold uppercase tracking-wider text-teal-500 flex items-center justify-between">
+                <div className="text-xs font-bold uppercase tracking-wider text-teal-500 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                   <span>Selected Layers &amp; Source Links</span>
                   <span
-                    className={`text-[10px] font-normal ${
+                    className={`text-[10px] font-normal whitespace-nowrap ${
                       isDarkMode ? 'text-slate-400' : 'text-slate-500'
                     }`}
                   >
@@ -3442,19 +3699,31 @@ export function App() {
           )}
         </aside>
 
+        {mobileTab === 'inspect' && mobileSheetSnap === 'peek' && (
+          <button type="button" className="inspector-peek-summary hud-glass absolute inset-x-3 bottom-[70px] z-40 flex min-h-11 items-center justify-between gap-3 px-3 text-left text-xs lg:hidden" aria-label="Open inspector" onClick={() => { setMobileSheetSnap('half'); setIsInspectorOpen(true); }}>
+            <span className="flex min-w-0 items-center gap-2"><Info className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} /><span className="truncate font-semibold">{selectedRegion?.name || selectedStation?.station || 'Inspector'}</span></span>
+            <span style={{ color: 'var(--ink-2)' }}>Tap to open</span>
+          </button>
+        )}
+
         {/* Re-open rails when panels are collapsed (desktop) */}
         {!isLayerDrawerOpen && (
-          <button className="hud-btn hud-glass absolute left-3 top-[158px] z-30 max-lg:hidden" aria-label="Open layers drawer" onClick={openLayers}><PanelLeftOpen className="h-4 w-4" /> Layers</button>
+          <button className="hud-btn hud-glass absolute left-3 top-[158px] z-30 max-lg:hidden" aria-label="Open layers drawer" title="Open layers drawer" onClick={openLayers}><PanelLeftOpen className="h-4 w-4" /> Layers</button>
         )}
         {!isInspectorOpen && (
-          <button className="hud-btn hud-glass absolute right-3 top-[108px] z-30 max-lg:hidden" aria-label="Open inspector" onClick={openInspector}><Info className="h-4 w-4" /> Inspector</button>
+          <button className="hud-btn hud-glass absolute right-3 top-[108px] z-30 max-lg:hidden" aria-label="Open inspector" title="Open inspector" onClick={openInspector}><Info className="h-4 w-4" /> Inspector</button>
         )}
       </div>
 
       {/* Mobile bottom tab bar */}
       <nav className="hud-glass hud-glass-strong absolute inset-x-2 bottom-2 z-40 grid grid-cols-4 gap-1 p-1 lg:hidden" style={{ paddingBottom: 'max(4px, env(safe-area-inset-bottom))' }} aria-label="Map panels">
         {([{ id: 'layers', label: `Layers ${totalCheckedCount}`, icon: Layers }, { id: 'inspect', label: 'Inspect', icon: Info }, { id: 'stats', label: 'Table', icon: BarChart3 }, { id: 'compare', label: 'Compare', icon: ArrowLeftRight }] as const).map((tab) => (
-          <button key={tab.id} data-active={mobileTab === tab.id} aria-label={tab.id === 'compare' ? 'Compare regions' : tab.label} aria-pressed={tab.id !== 'compare' && mobileTab === tab.id} onClick={() => { if (tab.id === 'compare') { setIsCompareOpen(true); } else { setIsInspectorOpen(tab.id === 'inspect'); setIsLayerDrawerOpen(tab.id === 'layers'); setStatsTrayOpen(tab.id === 'stats'); setMobileTab(tab.id); setMobileSheetSnap('half'); } }} className="hud-btn flex-col gap-0.5 py-1 text-[10px]" style={mobileTab === tab.id ? { background: 'var(--accent)', color: 'var(--accent-ink)', borderColor: 'var(--accent)' } : undefined}><tab.icon className="h-4 w-4" />{tab.label}</button>
+          <button key={tab.id} data-active={tab.id !== 'compare' && mobileTab === tab.id && mobileSheetSnap !== 'peek'} aria-label={tab.id === 'compare' ? 'Compare regions' : tab.label} aria-pressed={tab.id !== 'compare' && mobileTab === tab.id && mobileSheetSnap !== 'peek'} onClick={() => {
+            if (tab.id === 'compare') { setIsCompareOpen(true); return; }
+            const same = mobileTab === tab.id && mobileSheetSnap !== 'peek';
+            if (same) { setMobileSheetSnap('peek'); setIsInspectorOpen(false); setIsLayerDrawerOpen(false); setStatsTrayOpen(false); return; }
+            setIsInspectorOpen(tab.id === 'inspect'); setIsLayerDrawerOpen(tab.id === 'layers'); setStatsTrayOpen(tab.id === 'stats'); setMobileTab(tab.id); setMobileSheetSnap('half');
+          }} className="hud-btn flex-col gap-0.5 py-1 text-[10px]" style={tab.id !== 'compare' && mobileTab === tab.id && mobileSheetSnap !== 'peek' ? { background: 'var(--accent)', color: 'var(--accent-ink)', borderColor: 'var(--accent)' } : undefined}><tab.icon className="h-4 w-4" />{tab.label}</button>
         ))}
       </nav>
 
@@ -3467,6 +3736,7 @@ export function App() {
         initialRegionA={selectedRegion}
         customLayers={customLayers}
       />
+      {isLocationOpen && <LocationPickerModal regions={allRegions} focusHub={focusHub} gpsStatus={gpsStatus} onPick={handleLocationPick} onGps={requestGpsLocation} onMapPick={() => { setIsLocationOpen(false); setIsMapPickingLocation(true); }} onClose={() => { setIsLocationOpen(false); locationModalTriggerRef.current?.focus(); }} />}
     </div>
   );
 }

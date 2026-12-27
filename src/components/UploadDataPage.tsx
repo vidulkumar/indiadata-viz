@@ -640,7 +640,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
 
       <main className="max-w-6xl mx-auto px-6 py-8">
         <form onSubmit={handlePublish} className="space-y-8">
-          <nav aria-label="Upload steps" className="grid grid-cols-3 gap-2">
+          <nav aria-label="Upload steps" className="upload-stepper grid grid-cols-3 gap-2">
             {([
               [1, 'Add data'],
               [2, 'Match & preview'],
@@ -822,7 +822,7 @@ export const UploadDataPage: React.FC<UploadDataPageProps> = ({
                 </h2>
               </div>
 
-              <div className="flex gap-1.5">
+              <div className="upload-source-tabs flex gap-1.5">
                 {(
                   [
                     { id: 'csv', label: 'CSV / Paste Table' },

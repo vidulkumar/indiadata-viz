@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Region,
   METRIC_CONFIGS,
@@ -37,6 +37,60 @@ export default function CompareModal({
   const [catGroup, setCatGroup] = useState<CompareCategoryGroup>('all');
   const [codeA, setCodeA] = useState<string>(() => new URLSearchParams(window.location.search).get('areaA') || 'dl-nct');
   const [codeB, setCodeB] = useState<string>(() => new URLSearchParams(window.location.search).get('areaB') || 'hr-ggn');
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const previouslyFocused = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    closeButtonRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const focusable = Array.from(
+        dialogRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], area[href], button, input:not([type="hidden"]), select, textarea, iframe, object, embed, summary, [contenteditable="true"], [tabindex]:not([tabindex="-1"])'
+        ) ?? []
+      ).filter((element) =>
+        element.getClientRects().length > 0 &&
+        element.tabIndex >= 0 &&
+        !element.matches(':disabled') &&
+        !element.closest('[aria-hidden="true"], [inert]') &&
+        getComputedStyle(element).visibility !== 'hidden'
+      );
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialogRef.current?.focus();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      const activeIsFocusable = active instanceof HTMLElement && focusable.includes(active);
+      if (event.shiftKey && (active === first || !activeIsFocusable)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !activeIsFocusable)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      if (previouslyFocused?.isConnected) previouslyFocused.focus();
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (initialRegionA && regionsReady) {
@@ -99,8 +153,8 @@ export default function CompareModal({
   );
 
   return (
-      <div className="compare-overlay fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="compare-shell hud-glass w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="compare-title">
+      <div className="compare-overlay fixed inset-0 z-60 flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div ref={dialogRef} tabIndex={-1} className="compare-shell hud-glass w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="compare-title">
         <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
           <div>
             <h2 id="compare-title" className="text-base font-bold flex items-center gap-2">
@@ -112,9 +166,11 @@ export default function CompareModal({
             </p>
           </div>
           <button
+            ref={closeButtonRef}
             onClick={onClose}
             aria-label="Close comparison"
-            className="text-slate-400 hover:text-slate-700 dark:hover:text-white p-1 rounded-lg cursor-pointer"
+            title="Close comparison"
+            className="hud-btn hud-drawer-close text-slate-400 hover:text-slate-700 dark:hover:text-white p-1 rounded-lg cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -130,13 +186,15 @@ export default function CompareModal({
                   <button
                     key={t}
                     onClick={() => setTierFilter(t)}
+                    aria-pressed={tierFilter === t}
                     className={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
                       tierFilter === t
                         ? 'bg-emerald-600 text-white'
                         : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
                     }`}
                   >
-                    {t === 'all' ? 'All Tiers' : t.toUpperCase()}
+                    <span className="hidden sm:inline">{t === 'all' ? 'All Tiers' : t.toUpperCase()}</span>
+                    <span className="sm:hidden">{t === 'all' ? 'All' : ({ district: 'Dist', constituency: 'PC', assembly: 'AC', ward: 'Ward' } as const)[t]}</span>
                   </button>
                 )
               )}
@@ -174,11 +232,13 @@ export default function CompareModal({
               >
                 <div>
                   <label
+                    htmlFor={`compare-region-${side.label === 'Area A' ? 'a' : 'b'}`}
                     className={`text-[10px] uppercase tracking-wider font-semibold ${side.accent} block mb-1`}
                   >
                     {side.label} ({side.reg?.level.toUpperCase()})
                   </label>
                   <select
+                    id={`compare-region-${side.label === 'Area A' ? 'a' : 'b'}`}
                     value={side.reg?.code || ''}
                     onChange={(e) => side.setCode(e.target.value)}
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-medium"
@@ -241,17 +301,18 @@ export default function CompareModal({
           <div className="sector-filter-tabs flex flex-wrap items-center gap-1.5 border-b border-slate-800 pb-2.5">
             {(
               [
-                { id: 'all', label: `All Verified Metrics (${ALL_METRIC_KEYS.length})` },
-                { id: 'env_water', label: 'Environment & Water (CGWB/CPCB)' },
-                { id: 'health_edu', label: 'Health & Education (NFHS-5/UDISE+)' },
-                { id: 'safety_infra', label: 'Public Safety & Fuel (NCRB/NFHS)' },
-                { id: 'demographics', label: 'Demographics (Census PCA)' },
+                { id: 'all', label: `All (${ALL_METRIC_KEYS.length})` },
+                { id: 'env_water', label: 'Env & Water' },
+                { id: 'health_edu', label: 'Health & Edu' },
+                { id: 'safety_infra', label: 'Safety & Fuel' },
+                { id: 'demographics', label: 'Demographics' },
               ] as const
             ).map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setCatGroup(tab.id)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                <button
+                  key={tab.id}
+                  onClick={() => setCatGroup(tab.id)}
+                  aria-pressed={catGroup === tab.id}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                   catGroup === tab.id
                     ? 'bg-teal-500 text-slate-950'
                     : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
